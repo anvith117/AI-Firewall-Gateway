@@ -271,11 +271,11 @@
             </div>
             <div class="panel-body">
               <div class="panel-section">
-                <div class="panel-label">Prompt Sent to LLM (Raw)</div>
+                <div class="panel-label">Unfiltered prompt (simulation by default)</div>
                 <div class="prompt-box danger">${escapeHtml(unprotected.prompt_sent_to_llm || originalPrompt)}</div>
               </div>
               <div class="panel-section">
-                <div class="panel-label">LLM Response (Processed Sensitive Data)</div>
+                <div class="panel-label">Unprotected response</div>
                 <div class="llm-response-box danger">${escapeHtml(unprotected.llm_response || '')}</div>
               </div>
               <div class="panel-section">

@@ -9,3 +9,5 @@ evaluation/results/
 dist/
 build/
 .env
+/target
+/browser/target

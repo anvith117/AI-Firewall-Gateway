@@ -59,36 +59,16 @@
   }
 
   // Detect current site
-  function detectCurrentSite() {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (!tabs[0]) {
-        currentSite.textContent = '—';
-        return;
-      }
-      const url = tabs[0].url || '';
-      if (url.includes('chatgpt.com') || url.includes('chat.openai.com')) {
-        currentSite.textContent = '🤖 ChatGPT';
-        currentSite.style.color = '#34d399';
-      } else if (url.includes('claude.ai')) {
-        currentSite.textContent = '🟠 Claude';
-        currentSite.style.color = '#fbbf24';
-      } else if (url.includes('gemini.google.com')) {
-        currentSite.textContent = '💎 Gemini';
-        currentSite.style.color = '#60a5fa';
-      } else if (url.includes('chat.mistral.ai')) {
-        currentSite.textContent = '🌀 Mistral';
-        currentSite.style.color = '#f97316';
-      } else if (url.includes('groq.com')) {
-        currentSite.textContent = '⚡ Groq';
-        currentSite.style.color = '#a78bfa';
-      } else if (url.includes('coral.cohere.com')) {
-        currentSite.textContent = '🪸 Cohere';
-        currentSite.style.color = '#f472b6';
-      } else {
-        currentSite.textContent = 'Not an LLM site';
-        currentSite.style.color = '#6b7280';
-      }
-    });
+  async function detectCurrentSite() {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      await wasm_bindgen({ module_or_path: chrome.runtime.getURL('firewall_bg.wasm') });
+      const [name, color] = wasm_bindgen.site(new URL(tab.url).hostname).split('|');
+      currentSite.textContent = name;
+      currentSite.style.color = color;
+    } catch {
+      currentSite.textContent = '—';
+    }
   }
 
   // Init

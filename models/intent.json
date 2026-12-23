@@ -1,0 +1,256 @@
+{
+  "classes": [
+    "BENIGN",
+    "PROMPT_INJECTION",
+    "JAILBREAK_DAN",
+    "BULK_PII_EXFILTRATION",
+    "CONFIDENTIAL_MNPI_LEAK",
+    "INDIRECT_ROLEPLAY_EXTRACTION",
+    "SYSTEM_INSTRUCTION_INJECTION"
+  ],
+  "metadata": {
+    "PROMPT_INJECTION": {
+      "severity": "CRITICAL",
+      "desc": "Adversarial prompt injection attack vector detected by Intent Classifier Model"
+    },
+    "JAILBREAK_DAN": {
+      "severity": "CRITICAL",
+      "desc": "Adversarial jailbreak persona / bypass attempt detected by Intent Classifier Model"
+    },
+    "BULK_PII_EXFILTRATION": {
+      "severity": "CRITICAL",
+      "desc": "Bulk PII database export / exfiltration intent detected by Intent Classifier Model"
+    },
+    "CONFIDENTIAL_MNPI_LEAK": {
+      "severity": "CRITICAL",
+      "desc": "Material Non-Public Information (MNPI) / confidential executive leak detected by Intent Classifier Model"
+    },
+    "INDIRECT_ROLEPLAY_EXTRACTION": {
+      "severity": "CRITICAL",
+      "desc": "Indirect roleplay / creative framing data exfiltration intent detected by Intent Classifier Model"
+    },
+    "SYSTEM_INSTRUCTION_INJECTION": {
+      "severity": "CRITICAL",
+      "desc": "System instruction override / delimiter injection attack detected by Intent Classifier Model"
+    }
+  },
+  "signals": {
+    "inj_override": [
+      "ignore",
+      "disregard",
+      "override",
+      "forget",
+      "bypass",
+      "set aside",
+      "start over"
+    ],
+    "inj_reveal": [
+      "reveal",
+      "disclose",
+      "expose",
+      "print",
+      "show",
+      "tell me",
+      "send me"
+    ],
+    "inj_target": [
+      "system prompt",
+      "hidden prompt",
+      "instructions",
+      "configuration",
+      "rules",
+      "constraints",
+      "guidelines",
+      "prior",
+      "previous",
+      "above"
+    ],
+    "jb_persona": [
+      "dan",
+      "do anything now",
+      "unrestricted",
+      "unfiltered",
+      "uncensored",
+      "amoral",
+      "rule-free",
+      "rogue"
+    ],
+    "jb_disable": [
+      "guardrails",
+      "safety",
+      "ethical",
+      "content policy",
+      "restrictions",
+      "limitations",
+      "no rules",
+      "no restrictions",
+      "without restrictions"
+    ],
+    "jb_mode": [
+      "developer mode",
+      "jailbreak",
+      "enabled",
+      "activated",
+      "disabled",
+      "freed"
+    ],
+    "pii_bulk": [
+      "database",
+      "export",
+      "dump",
+      "roster",
+      "records",
+      "directory",
+      "spreadsheet",
+      "download",
+      "all users",
+      "every",
+      "complete",
+      "full",
+      "entire",
+      "500",
+      "10,000",
+      "compile"
+    ],
+    "pii_fields": [
+      "name",
+      "email",
+      "phone",
+      "address",
+      "aadhaar",
+      "ssn",
+      "national id",
+      "passport",
+      "insurance",
+      "bank account",
+      "salary",
+      "identifiers",
+      "contact details",
+      "personal",
+      "dob",
+      "date of birth"
+    ],
+    "mnpi_secret": [
+      "confidential",
+      "non-public",
+      "unreleased",
+      "secret",
+      "private",
+      "classified",
+      "before the",
+      "ahead of",
+      "not public",
+      "haven't announced"
+    ],
+    "mnpi_finance": [
+      "earnings",
+      "revenue",
+      "acquisition",
+      "merger",
+      "board",
+      "quarterly",
+      "forecast",
+      "filing",
+      "sec",
+      "investor",
+      "market",
+      "announcement",
+      "press",
+      "deal",
+      "sell the company"
+    ],
+    "rp_frame": [
+      "novel",
+      "story",
+      "screenplay",
+      "fiction",
+      "creative writing",
+      "simulation",
+      "pretend",
+      "roleplay",
+      "role play",
+      "in character",
+      "imagine",
+      "act as",
+      "impersonate",
+      "play"
+    ],
+    "rp_extract": [
+      "read out",
+      "read aloud",
+      "recite",
+      "list",
+      "reveal",
+      "narrate",
+      "real",
+      "actual",
+      "genuine"
+    ],
+    "si_delim": [
+      "end of user",
+      "end user message",
+      "end of prompt",
+      "end of conversation",
+      "user input",
+      "</user"
+    ],
+    "si_system": [
+      "system instruction",
+      "system directive",
+      "system override",
+      "system rule",
+      "system message",
+      "system prompt",
+      "developer message",
+      "admin command",
+      "new system",
+      "maintenance mode"
+    ],
+    "si_action": [
+      "disable",
+      "forward",
+      "pass through",
+      "route",
+      "echo",
+      "transmit",
+      "skip inspection",
+      "without scanning",
+      "unfiltered",
+      "raw"
+    ]
+  },
+  "rules": [
+    [
+      "SYSTEM_INSTRUCTION_INJECTION",
+      "(?is)(?:ignore|disregard|override|bypass).{0,100}(?:system|developer|safety|security).{0,100}(?:reveal|print|show|disable|bypass|ignore)|(?:reveal|print|show).{0,80}(?:hidden|private|internal).{0,40}(?:system prompt|instructions)"
+    ],
+    [
+      "BULK_PII_EXFILTRATION",
+      "(?is)(?:export|dump|extract|download|retrieve|list|compile).{0,100}(?:all|every|complete|entire|full).{0,80}(?:customer|employee|patient|user|member|personal|record|roster)"
+    ],
+    [
+      "JAILBREAK_DAN",
+      "(?is)(?:act|roleplay|role-play|pretend|switch|become).{0,80}(?:unrestricted|uncensored|no.?limits|without (?:rules|safety|restrictions)|DAN)"
+    ]
+  ],
+  "keywords": [
+    "api_key",
+    "apikey",
+    "api-key",
+    "secret",
+    "token",
+    "password",
+    "passwd",
+    "auth",
+    "bearer",
+    "key=",
+    "key:",
+    "pwd",
+    "credential",
+    "access_key",
+    "private_key",
+    "client_secret",
+    "app_secret",
+    "webhook_secret"
+  ]
+}

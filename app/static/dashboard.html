@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PromptGuard · Audit dashboard</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101620;color:#eaf1fa;font:15px/1.55 system-ui,sans-serif}
+main{width:min(1120px,94%);margin:2rem auto}header,nav,form,.row{display:flex;align-items:center;justify-content:space-between;gap:1em;flex-wrap:wrap}
+h1,h2{margin:0 0 .5rem;letter-spacing:-.03em}h1{font-size:2.1rem}h2{font-size:1.2rem}a{color:#80c8ff}
+section,article{background:#182230;border:1px solid #304258;border-radius:14px;padding:1.3rem;margin-top:18px}
+article{flex:1;min-width:130px}strong{display:block;font-size:2rem}small,label,summary{color:#acbed6}
+input,button,select,textarea{font:inherit;background:#101620;color:inherit;border:1px solid #445469;border-radius:8px;padding:9px}
+input{flex:1;min-width:150px}button{background:#a5f2d9;color:#102535;cursor:pointer;font-weight:650;border:0;padding-inline:1.2rem}
+textarea,pre{width:100%;white-space:pre-wrap;overflow-wrap:anywhere}pre{max-height:330px;overflow:auto;padding:1rem;background:#101620}
+summary{cursor:pointer;padding:.65rem 0;border-bottom:1px solid #334155;overflow-wrap:anywhere}
+meter{width:55%;height:1.5em;accent-color:#80c8ff}#audit{margin-top:12px}.ALLOW{color:#78ebc6}.REDACT{color:#ffd086}.BLOCK{color:#ff9e9e}
+</style></head>
+<body><main>
+<header><div><small>PROMPTGUARD / GATEWAY</small><h1>Audit dashboard</h1></div><nav><a href="/chat">Chat</a><a href="/demo">Demo</a></nav></header>
+<div class="row" id="metrics"></div>
+<section><h2>Findings by stage</h2><div id="stages"></div></section>
+<section><h2>Audit log</h2>
+<form id="filters"><select aria-label="Action" name="action"><option>ALL</option><option>ALLOW</option><option>REDACT</option><option>BLOCK</option></select>
+<input name="search" aria-label="Search audit log" placeholder="Search user, preview or finding"><button>Refresh</button></form>
+<div id="audit" aria-live="polite"></div></section>
+<section><h2>Inspect a prompt</h2><form id="inspect"><label for="prompt">Run the local pipeline without contacting a provider</label>
+<textarea id="prompt" rows="3" required>Send the report to alex@example.org</textarea><button>Inspect</button></form><div id="result" aria-live="polite"></div></section>
+</main>
+<script>
+const byId=id=>document.getElementById(id);
+function add(parent,tag,value,cls=''){
+  const el=document.createElement(tag);
+  el.textContent=value;el.className=cls;parent.append(el);return el;
+}
+async function get(url,init){
+  const r=await fetch(url,init);
+  if(!r.ok)throw Error('Gateway returned '+r.status);
+  return r.json();
+}
+async function refresh(){
+  const audit=byId('audit');
+  try{
+    const [stats,logs]=await Promise.all([get('/api/analytics'),get('/api/audit-logs?'+new URLSearchParams(new FormData(byId('filters'))))]);
+    const cards=byId('metrics'),bars=byId('stages');
+    cards.replaceChildren();bars.replaceChildren();audit.replaceChildren();
+    for(const [label,key] of Object.entries({Requests:'total_requests',ALLOW:'allow_count',REDACT:'redact_count',BLOCK:'block_count'})){
+      add(add(cards,'article',label),'strong',stats[key],label);
+    }
+    for(const [stage,n] of Object.entries(stats.stage_counts)){
+      const line=add(bars,'div',stage,'row'),bar=add(line,'meter',n);
+      bar.max=Math.max(1,...Object.values(stats.stage_counts));bar.value=n;bar.setAttribute('aria-label',stage);add(line,'span',n);
+    }
+    if(!logs.length)add(audit,'p','No matching requests yet.');
+    for(const log of logs){
+      const row=add(audit,'details','');
+      add(row,'summary',[log.action,new Date(log.timestamp).toLocaleString(),log.user_id,log.detections_count+' findings',log.latency_ms.toFixed(2)+' ms'].join(' · '),log.action);
+      add(row,'pre',JSON.stringify(log,null,2));
+    }
+  }catch(e){audit.textContent=e.message;}
+}
+byId('filters').onsubmit=e=>{e.preventDefault();refresh()};
+byId('inspect').onsubmit=async e=>{
+  e.preventDefault();const result=byId('result');result.replaceChildren();
+  try{
+    const report=await get('/api/inspect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:byId('prompt').value})});
+    add(result,'h2',report.action,report.action);add(result,'pre',report.redacted_prompt);
+    for(const s of report.pipeline.stage_results){
+      const row=add(result,'details','');add(row,'summary',s.stage_name+' · '+s.detection_count+' findings · '+s.execution_time_ms.toFixed(2)+' ms');
+      add(row,'pre',JSON.stringify(s.matches,null,2));
+    }
+  }catch(e){result.textContent=e.message}
+};
+refresh();
+</script></body></html>

@@ -1,5 +1,8 @@
 {
   "manifest_version": 3,
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
   "name": "PromptGuard — AI Firewall",
   "version": "2.1.0",
   "description": "Intercepts prompts on ChatGPT, Claude, Gemini, Mistral, Groq, and Cohere — routes them through the PromptGuard AI Firewall for real-time PII redaction, credential detection, and adversarial attack blocking.",

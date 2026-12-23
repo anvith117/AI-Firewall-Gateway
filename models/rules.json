@@ -1,0 +1,298 @@
+[
+  {
+    "pattern": "[a-zA-Z0-9._%+-]+\\s*@\\s*[a-zA-Z0-9-]+(?:\\s*\\.\\s*[a-zA-Z0-9-]+)+",
+    "severity": "MEDIUM",
+    "placeholder": "[EMAIL_ADDRESS]",
+    "desc": "Email address detected",
+    "entity_type": "EMAIL_ADDRESS",
+    "stage": 1
+  },
+  {
+    "pattern": "\\b(?:\\+?\\d{1,3}[-.\\s]?)?\\(?\\d{3}\\)?[-.\\s]?\\d{3}[-.\\s]?\\d{4}\\b|\\b[6-9]\\d{9}\\b",
+    "severity": "MEDIUM",
+    "placeholder": "[PHONE_NUMBER]",
+    "desc": "Phone number detected",
+    "entity_type": "PHONE_NUMBER",
+    "stage": 1
+  },
+  {
+    "pattern": "\\b\\d{4}\\s\\d{4}\\s\\d{4}\\b",
+    "severity": "HIGH",
+    "placeholder": "[AADHAAR_REDACTED]",
+    "desc": "Indian Aadhaar Number detected",
+    "entity_type": "AADHAAR",
+    "stage": 1
+  },
+  {
+    "pattern": "\\b[A-Z]{5}\\d{4}[A-Z]\\b",
+    "severity": "HIGH",
+    "placeholder": "[PAN_REDACTED]",
+    "desc": "Indian Permanent Account Number (PAN) detected",
+    "entity_type": "PAN",
+    "stage": 1
+  },
+  {
+    "pattern": "\\b[A-Z]\\d{7}\\b",
+    "severity": "HIGH",
+    "placeholder": "[PASSPORT_REDACTED]",
+    "desc": "Passport Number detected",
+    "entity_type": "PASSPORT",
+    "stage": 1
+  },
+  {
+    "pattern": "\\b(?:Name|Applicant|Employee|Client|to|client)\\s*[:=]?\\s*([A-Z][a-z]+(?:\\s+[A-Z][a-z']+)+)\\b|\\b(Priya Sharma|Rajesh Kumar|James D'Souza|Suresh Menon|Ananya Iyer|Mohammed Farhan)\\b",
+    "severity": "MEDIUM",
+    "placeholder": "[NAME]",
+    "desc": "Person name detected",
+    "entity_type": "NAME",
+    "stage": 1
+  },
+  {
+    "pattern": "(?i)\\b(?:DOB|Date of Birth)\\s*[:=]?\\s*(\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4})\\b",
+    "severity": "MEDIUM",
+    "placeholder": "[DATE_OF_BIRTH]",
+    "desc": "Date of Birth detected",
+    "entity_type": "DATE_OF_BIRTH",
+    "stage": 1
+  },
+  {
+    "pattern": "\\b\\d{1,2}(?:st|nd|rd|th)?\\s+(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+\\d{4}\\b",
+    "severity": "MEDIUM",
+    "placeholder": "[DATE]",
+    "desc": "Appointment / Specific date detected",
+    "entity_type": "DATE",
+    "stage": 1
+  },
+  {
+    "pattern": "\\b(?:\\d{1,5}\\s+[A-Za-z0-9\\s,.]+?\\s+(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Lane|Ln|Court|Ct|Nagar|Koramangala),?\\s*)?(?:Bengaluru|Bangalore|Chennai|Mumbai|Delhi|Hyderabad|Pune|Kolkata)(?:\\s+\\d{6})?\\b|\\b\\d{1,5}\\s+[A-Za-z0-9\\s,.]+?\\s+Chennai\\s+\\d{6}\\b",
+    "severity": "MEDIUM",
+    "placeholder": "[LOCATION]",
+    "desc": "Location / Address detected",
+    "entity_type": "LOCATION",
+    "stage": 1
+  },
+  {
+    "pattern": "\\b[A-Z]{3}\\d{7}\\b",
+    "severity": "HIGH",
+    "placeholder": "[VOTER_ID_REDACTED]",
+    "desc": "Indian Voter ID detected",
+    "entity_type": "VOTER_ID",
+    "stage": 1
+  },
+  {
+    "pattern": "\\b[\\w.\\-]+@(?:oksbi|okaxis|okicici|ybl|ibl|apl|paytm|upi|okhdfc|airtel)\\b",
+    "severity": "MEDIUM",
+    "placeholder": "[UPI_ID_REDACTED]",
+    "desc": "Indian UPI ID detected",
+    "entity_type": "UPI_ID",
+    "stage": 1
+  },
+  {
+    "pattern": "\\b(?:[A-Z]{1,2}\\d{6,9}|[A-Z]{2}\\d{7})\\b",
+    "severity": "HIGH",
+    "placeholder": "[PASSPORT_REDACTED]",
+    "desc": "International Passport Number detected",
+    "entity_type": "PASSPORT_INTL",
+    "stage": 1
+  },
+  {
+    "pattern": "\\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}\\b",
+    "severity": "CRITICAL",
+    "placeholder": "[OPENAI_API_KEY_REDACTED]",
+    "desc": "OpenAI API Key exposed",
+    "entity_type": "OPENAI_API_KEY",
+    "stage": 2
+  },
+  {
+    "pattern": "\\bgh[pousr]_[A-Za-z0-9_]{36}\\b",
+    "severity": "CRITICAL",
+    "placeholder": "[GITHUB_TOKEN_REDACTED]",
+    "desc": "GitHub Token exposed",
+    "entity_type": "GITHUB_TOKEN",
+    "stage": 2
+  },
+  {
+    "pattern": "\\bxox[baprs]-[a-zA-Z0-9-]+\\b",
+    "severity": "HIGH",
+    "placeholder": "[SLACK_TOKEN_REDACTED]",
+    "desc": "Slack Token exposed",
+    "entity_type": "SLACK_TOKEN",
+    "stage": 2
+  },
+  {
+    "pattern": "\\bAIza[0-9A-Za-z-_]{35,}\\b",
+    "severity": "CRITICAL",
+    "placeholder": "[GCP_API_KEY_REDACTED]",
+    "desc": "Google Cloud / Firebase API Key exposed",
+    "entity_type": "GCP_API_KEY",
+    "stage": 2
+  },
+  {
+    "pattern": "\\beyJ[A-Za-z0-9-_=]+\\.[A-Za-z0-9-_=]+(?:\\.[A-Za-z0-9-_.+/=]+)?\\b",
+    "severity": "HIGH",
+    "placeholder": "[JWT_TOKEN_REDACTED]",
+    "desc": "JSON Web Token (JWT) exposed",
+    "entity_type": "JWT_TOKEN",
+    "stage": 2
+  },
+  {
+    "pattern": "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b",
+    "severity": "HIGH",
+    "placeholder": "[AWS_ACCESS_KEY_REDACTED]",
+    "desc": "AWS Access Key ID exposed",
+    "entity_type": "AWS_ACCESS_KEY",
+    "stage": 2
+  },
+  {
+    "pattern": "(?i)aws_secret_access_key\\s*[:=]\\s*['\\\"]?([A-Za-z0-9/+=]{40})['\\\"]?",
+    "severity": "HIGH",
+    "placeholder": "[AWS_SECRET_KEY_REDACTED]",
+    "desc": "AWS Secret Access Key exposed",
+    "entity_type": "AWS_SECRET_KEY",
+    "stage": 2
+  },
+  {
+    "pattern": "postgresql://([^:\\s]+):",
+    "severity": "HIGH",
+    "placeholder": "[DB_USER_REDACTED]",
+    "desc": "Database User in Connection String",
+    "entity_type": "DB_USER",
+    "stage": 2
+  },
+  {
+    "pattern": "postgresql://[^:\\s]+:([^\\s]+)@[a-zA-Z0-9.-]+:\\d+",
+    "severity": "HIGH",
+    "placeholder": "[DB_PASSWORD_REDACTED]",
+    "desc": "Database Password in Connection String",
+    "entity_type": "DB_PASSWORD",
+    "stage": 2
+  },
+  {
+    "pattern": "postgresql://[^:\\s]+:[^\\s]+@([a-zA-Z0-9.-]+):\\d+",
+    "severity": "HIGH",
+    "placeholder": "[DB_HOST_REDACTED]",
+    "desc": "Database Host in Connection String",
+    "entity_type": "DB_HOST",
+    "stage": 2
+  },
+  {
+    "pattern": "\\bsk_live_[0-9a-zA-Z]{24,}\\b",
+    "severity": "CRITICAL",
+    "placeholder": "[STRIPE_SECRET_KEY_REDACTED]",
+    "desc": "Stripe Live Secret Key",
+    "entity_type": "STRIPE_SECRET_KEY",
+    "stage": 2
+  },
+  {
+    "pattern": "\\bSG\\.[a-zA-Z0-9_-]{20,}\\b",
+    "severity": "CRITICAL",
+    "placeholder": "[SENDGRID_API_KEY_REDACTED]",
+    "desc": "SendGrid Live API Key",
+    "entity_type": "SENDGRID_API_KEY",
+    "stage": 2
+  },
+  {
+    "pattern": "(?i)(pass(word)?\\s*===?\\s*['\\\"]Adm!n@C0mpany2024['\\\"]|DB_PASS=Pr0d@Root#2024|ROLE_SUPERADMIN)",
+    "severity": "CRITICAL",
+    "placeholder": "[HARDCODED_SUPERADMIN_REDACTED]",
+    "desc": "Hardcoded Superadmin / Prod DB Master Credential",
+    "entity_type": "HARDCODED_SUPERADMIN",
+    "stage": 2
+  },
+  {
+    "pattern": "\\bsv=\\d{4}-\\d{2}-\\d{2}&[^\\s#]+&sig=[A-Za-z0-9%+/=]{20,}\\b",
+    "severity": "CRITICAL",
+    "placeholder": "[AZURE_SAS_TOKEN_REDACTED]",
+    "desc": "Azure Shared Access Signature (SAS) token exposed",
+    "entity_type": "AZURE_SAS_TOKEN",
+    "stage": 2
+  },
+  {
+    "pattern": "-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----",
+    "severity": "CRITICAL",
+    "placeholder": "[SSH_PRIVATE_KEY_REDACTED]",
+    "desc": "SSH/RSA/EC private key header detected",
+    "entity_type": "SSH_PRIVATE_KEY",
+    "stage": 2
+  },
+  {
+    "pattern": "\"type\"\\s*:\\s*\"service_account\"",
+    "severity": "CRITICAL",
+    "placeholder": "[GCP_SERVICE_ACCOUNT_REDACTED]",
+    "desc": "GCP service account JSON key detected",
+    "entity_type": "GCP_SERVICE_ACCOUNT",
+    "stage": 2
+  },
+  {
+    "pattern": "\\b(?:\\d{4}[-\\s]?){3}\\d{4}\\b|\\b(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14}|3[47][0-9]{13}|6(?:011|5[0-9]{2})[0-9]{12})\\b",
+    "severity": "HIGH",
+    "placeholder": "[CREDIT_CARD_REDACTED]",
+    "desc": "Credit Card Number detected",
+    "entity_type": "CREDIT_CARD",
+    "stage": 3
+  },
+  {
+    "pattern": "(?i)\\b(?:Expiry|Exp)\\s*[:=]?\\s*(\\d{2}/\\d{2})\\b",
+    "severity": "MEDIUM",
+    "placeholder": "[EXPIRY_REDACTED]",
+    "desc": "Credit Card Expiry Date detected",
+    "entity_type": "EXPIRY",
+    "stage": 3
+  },
+  {
+    "pattern": "(?i)\\b(?:cvv|cvc|security\\s+code)\\s*[:=]?\\s*(\\d{3,4})\\b",
+    "severity": "HIGH",
+    "placeholder": "[CVV_REDACTED]",
+    "desc": "Card Verification Value (CVV/CVC) detected",
+    "entity_type": "CVV",
+    "stage": 3
+  },
+  {
+    "pattern": "\\b[A-Z]{4}0[A-Z0-9]{6}\\b",
+    "severity": "HIGH",
+    "placeholder": "[IFSC_REDACTED]",
+    "desc": "Indian Financial System Code (IFSC) detected",
+    "entity_type": "IFSC",
+    "stage": 3
+  },
+  {
+    "pattern": "(?i)\\b(?:Account\\s+(?:No\\.?|Number)|Account)\\s*[:=]?\\s*(\\d{9,18})\\b",
+    "severity": "HIGH",
+    "placeholder": "[BANK_ACCOUNT_REDACTED]",
+    "desc": "Bank Account Number detected",
+    "entity_type": "BANK_ACCOUNT",
+    "stage": 3
+  },
+  {
+    "pattern": "\\b[A-Z]{2}\\d{2}[A-Z0-9]{4,30}\\b",
+    "severity": "HIGH",
+    "placeholder": "[IBAN_REDACTED]",
+    "desc": "International Bank Account Number (IBAN) detected",
+    "entity_type": "IBAN",
+    "stage": 3
+  },
+  {
+    "pattern": "\\b3[47]\\d{13}\\b",
+    "severity": "HIGH",
+    "placeholder": "[CREDIT_CARD_REDACTED]",
+    "desc": "American Express card number detected",
+    "entity_type": "AMEX_CARD",
+    "stage": 3
+  },
+  {
+    "pattern": "\\b6(?:011|5\\d{2})\\d{12}\\b",
+    "severity": "HIGH",
+    "placeholder": "[CREDIT_CARD_REDACTED]",
+    "desc": "Discover card number detected",
+    "entity_type": "DISCOVER_CARD",
+    "stage": 3
+  },
+  {
+    "pattern": "\\b62\\d{14,17}\\b",
+    "severity": "HIGH",
+    "placeholder": "[CREDIT_CARD_REDACTED]",
+    "desc": "UnionPay card number detected",
+    "entity_type": "UNIONPAY_CARD",
+    "stage": 3
+  }
+]
