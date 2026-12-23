@@ -10,12 +10,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
       - run: rustup update stable --no-self-update && cargo +stable build --locked --bin promptguard
-      - run: npm install --no-save --no-package-lock puppeteer@24.16.0
+      - run: npm install --no-save --no-package-lock puppeteer@24.37.2
         env:
           PUPPETEER_SKIP_CHROME_HEADLESS_SHELL_DOWNLOAD: 'true'
       - name: Exercise Chrome, content scripts and the WebAssembly worker

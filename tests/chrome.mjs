@@ -23,7 +23,15 @@ try {
   ]) {
     const result = await tab.evaluate(prompt =>
       chrome.runtime.sendMessage({type:'PROMPTGUARD_INSPECT', prompt}), prompt);
-    assert.equal(result.action, expected);
+    if (!result) {
+      // Surface loader errors on a synthetic probe without logging user prompts.
+      const background = await worker.worker();
+      await background.evaluate(async () => {
+        await wasm_bindgen({module_or_path: chrome.runtime.getURL('firewall_bg.wasm')});
+        await wasm_bindgen.inspect({type: 'PROMPTGUARD_INSPECT', prompt:'Hello'});
+      });
+    }
+    assert.equal(result?.action, expected);
     if (expected === 'REDACT') assert.equal(result.redacted_prompt, 'Contact [EMAIL_ADDRESS]');
     console.log('Worker', expected);
   }
