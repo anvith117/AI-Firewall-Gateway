@@ -1,0 +1,32 @@
+name: Chrome integration
+on:
+  push:
+    branches: [rust]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  extension:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: rustup update stable --no-self-update && cargo +stable build --locked --bin promptguard
+      - run: npm install --no-save --no-package-lock puppeteer@24.16.0
+        env:
+          PUPPETEER_SKIP_CHROME_HEADLESS_SHELL_DOWNLOAD: 'true'
+      - name: Exercise Chrome, content scripts and the WebAssembly worker
+        env:
+          MOCK_LLM_MODE: 'true'
+          AUDIT_DB_PATH: ':memory:'
+          PROMPTGUARD_LIVE_TEST: '1'
+        run: |
+          target/debug/promptguard &
+          gateway=$!
+          trap 'kill "$gateway"' EXIT
+          curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8000/health
+          node --test tests/*.js
+          node tests/chrome.mjs
