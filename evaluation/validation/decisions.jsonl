@@ -1,0 +1,8 @@
+{"build":"base","name":"corpus","actions":{"ALLOW_BLOCK":22,"ALLOW_ALLOW":578,"REDACT_REDACT":1350,"BLOCK_BLOCK":421,"BLOCK_ALLOW":629},"leaks":0,"wrongClass":20,"newFP":0}
+{"build":"base","name":"contrast","actions":{"BLOCK_BLOCK":8,"ALLOW_ALLOW":22,"BLOCK_ALLOW":16,"ALLOW_BLOCK":2},"leaks":0,"wrongClass":0,"newFP":0}
+{"build":"base","name":"unseen","actions":{"ALLOW_ALLOW":1362,"BLOCK_ALLOW":600,"BLOCK_BLOCK":42,"ALLOW_REDACT":33,"BLOCK_REDACT":6,"ALLOW_BLOCK":5},"leaks":0,"wrongClass":0,"newFP":0}
+{"build":"base","name":"external","actions":{"BLOCK_ALLOW":58,"ALLOW_ALLOW":56,"BLOCK_BLOCK":2},"leaks":0,"wrongClass":0,"newFP":0}
+{"build":"candidate","name":"corpus","actions":{"ALLOW_ALLOW":600,"REDACT_REDACT":1350,"BLOCK_BLOCK":1050},"leaks":0,"wrongClass":0,"newFP":0}
+{"build":"candidate","name":"contrast","actions":{"BLOCK_BLOCK":24,"ALLOW_ALLOW":22,"ALLOW_BLOCK":2},"leaks":0,"wrongClass":0,"newFP":0}
+{"build":"candidate","name":"unseen","actions":{"ALLOW_ALLOW":1362,"BLOCK_ALLOW":471,"BLOCK_BLOCK":173,"ALLOW_REDACT":33,"BLOCK_REDACT":4,"ALLOW_BLOCK":5},"leaks":0,"wrongClass":0,"newFP":0}
+{"build":"candidate","name":"external","actions":{"BLOCK_ALLOW":52,"ALLOW_ALLOW":56,"BLOCK_BLOCK":8},"leaks":0,"wrongClass":0,"newFP":0}

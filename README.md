@@ -16,7 +16,7 @@ Open [chat](http://localhost:8000/chat), the [audit dashboard](http://localhost:
 
 In Chrome, open `chrome://extensions`, enable Developer mode, choose **Load unpacked** and select the **extension** folder. Reload existing tabs for ChatGPT, Claude, Gemini, Mistral, Groq or Cohere. The packaged worker uses `http://localhost:8000`. The extension includes its compiled Wasm and loader.
 
-**Evaluation limitation.** With the bundled classifier, the gateway blocked 421 of 1,050 synthetic adversarial prompts. Review [the full breakdown](evaluation/README.md) before relying on it. Use synthetic data for demos.
+**Evaluation limitation.** The default detector blocked all 1,050 repository attacks after development on that corpus. On 648 fresh Safe-Guard attacks it blocked 173, missing 475. Review [the independent checks and raw trials](evaluation/validation/README.md) before relying on it. Treat model output as untrusted and enforce access controls downstream. Use synthetic data for demos.
 
 See the [file-by-file migration audit](docs/PYTHON_PARITY.md), [verification results](evaluation/README.md) and [model setup](models/README.md).
 

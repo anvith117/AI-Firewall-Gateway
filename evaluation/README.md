@@ -2,7 +2,11 @@
 
 Run `cargo run --release --locked --bin evaluate -- 5` from the repository root. The first argument is repetitions per prompt. The original `--repetitions 5` option also works. To evaluate optional models, build with `--features onnx`, configure the [model directories](../models/README.md) and set `PROMPTGUARD_EVAL_INTENT_MODE=onnx`. An optional second argument chooses a JSONL dataset. The runner uses the default local classifier without remote models. It saves per-case detections, timings, classification and policy metrics and fixture results to the ignored file `evaluation/results/evaluation_results.json`. Use synthetic data only.
 
-## Verified results
+## Current detector
+
+See [HTTP comparison and external validation](validation/README.md) for the revised rules. The frozen Python-compatible classifier remains independently regression-tested. Run `cargo test --release --locked -- --include-ignored` with the document tools installed. The external ONNX tests require an explicit feature flag and local weights.
+
+## Historical results at 45b4f46
 
 The 3,000-case run used five repetitions per prompt and eight attachment fixtures. Each prompt counts once in the decision table.
 

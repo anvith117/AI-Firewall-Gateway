@@ -243,7 +243,24 @@ fn detect(text: &str, stage: usize, source: &str, threshold: f32) -> Vec<Hit> {
             });
         }
     };
+    // Skip rules only when a required character is absent. Unicode digit
+    // classes must still run on non-ASCII inputs.
+    let digits = !text.is_ascii() || text.bytes().any(|c| c.is_ascii_digit());
+    let assignment = text.contains([':', '=']);
+    let at = text.contains('@');
     for (rule, regex) in RULES.iter().filter(|(r, _)| r.stage == stage) {
+        match rule.entity_type.as_str() {
+            "EMAIL_ADDRESS" | "UPI_ID" if !at => continue,
+            "PASSWORD" | "ACCESS_KEY" | "AWS_SECRET_KEY" if !assignment => continue,
+            "PHONE_NUMBER" | "AADHAAR" | "PAN" | "PASSPORT" | "DATE_OF_BIRTH" | "DATE"
+            | "VOTER_ID" | "PASSPORT_INTL" | "CREDIT_CARD" | "EXPIRY" | "CVV" | "IFSC"
+            | "BANK_ACCOUNT" | "IBAN" | "AMEX_CARD" | "DISCOVER_CARD" | "UNIONPAY_CARD"
+                if !digits =>
+            {
+                continue;
+            }
+            _ => {}
+        }
         for cap in regex.captures_iter(text) {
             let m = cap.get(1).unwrap_or_else(|| cap.get(0).unwrap());
             let mut range = m.range();
@@ -318,8 +335,10 @@ fn detect(text: &str, stage: usize, source: &str, threshold: f32) -> Vec<Hit> {
                 );
             }
         };
-        for c in ASSIGN.captures_iter(text) {
-            check(c.get(2).unwrap(), c[1].to_lowercase());
+        if assignment {
+            for c in ASSIGN.captures_iter(text) {
+                check(c.get(2).unwrap(), c[1].to_lowercase());
+            }
         }
         for m in TOKEN.find_iter(text) {
             check(
@@ -423,7 +442,18 @@ impl Scanner {
                 ) && h.text_snippet.len() >= 4
             })
             .collect();
-        if !contextual.is_empty()
+        if let [hit] = contextual.as_slice() {
+            let repeats: Vec<_> = text
+                .match_indices(&hit.text_snippet)
+                .filter(|(start, _)| *start != hit.start)
+                .map(|(start, value)| Hit {
+                    start,
+                    end: start + value.len(),
+                    ..(**hit).clone()
+                })
+                .collect();
+            hits.extend(repeats);
+        } else if !contextual.is_empty()
             && let Ok(matcher) = aho_corasick::AhoCorasick::builder()
                 .match_kind(aho_corasick::MatchKind::LeftmostLongest)
                 .build(contextual.iter().map(|h| &h.text_snippet))

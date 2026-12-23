@@ -1,6 +1,7 @@
 //! CPU inference for the original seven-class residual MLP.
 //! Weights are little-endian f32. Dense matrices are stored input-major
 //! so that zero-valued hashed features cost no matrix multiplications.
+mod directives;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use regex::Regex;
 use serde::Deserialize;
@@ -140,39 +141,61 @@ pub struct Prediction {
     pub span: std::ops::Range<usize>,
 }
 pub fn predict(text: &str, threshold: f32) -> Option<Prediction> {
-    let mut target = text.to_owned();
+    let analyzed = directives::analysis_text(text);
+    let target = decoded(&analyzed);
+    if let Some(class) = directives::detect(&target) {
+        return Some(Prediction {
+            class,
+            score: 1.,
+            description: &SPEC.metadata[class].desc,
+            span: 0..text.len(),
+        });
+    }
+    let local = reference(&analyzed, threshold, &target);
+    // A low-confidence non-benign argmax is also an abstention.
+    #[cfg(feature = "onnx")]
+    if local.is_none()
+        && let Some(score) = crate::onnx::injection(&target)
+        && score >= threshold
+        && score > 0.5
+    {
+        let class = "PROMPT_INJECTION";
+        return Some(Prediction {
+            class,
+            score,
+            description: &SPEC.metadata[class].desc,
+            span: 0..text.len(),
+        });
+    }
+    local
+}
+
+/// Frozen Python-compatible head for drift tests and comparisons.
+pub fn reference_prediction(text: &str, threshold: f32) -> Option<Prediction> {
+    reference(text, threshold, &decoded(text))
+}
+
+fn decoded(text: &str) -> std::borrow::Cow<'_, str> {
+    let mut target = std::borrow::Cow::Borrowed(text);
     for m in B64.find_iter(text) {
         if let Ok(bytes) = STANDARD.decode(m.as_str())
             && let Ok(decoded) = String::from_utf8(bytes)
             && decoded.chars().any(char::is_alphabetic)
         {
-            target.push(' ');
-            target.push_str(&decoded);
+            target.to_mut().push(' ');
+            target.to_mut().push_str(&decoded);
         }
     }
-    let p = probabilities(&target);
+    target
+}
+fn reference(text: &str, threshold: f32, target: &str) -> Option<Prediction> {
+    let p = probabilities(target);
     let (i, &score) = p.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
     let mut span = 0..text.len();
     let (class, score) = if i == 0 {
-        let Some((name, m)) = RULES
+        let (name, m) = RULES
             .iter()
-            .find_map(|(k, r)| r.find(&target).map(|m| (*k, m)))
-        else {
-            #[cfg(feature = "onnx")]
-            if let Some(score) = crate::onnx::injection(&target)
-                && score >= threshold
-                && score > 0.5
-            {
-                let class = "PROMPT_INJECTION";
-                return Some(Prediction {
-                    class,
-                    score,
-                    description: &SPEC.metadata[class].desc,
-                    span,
-                });
-            }
-            return None;
-        };
+            .find_map(|(k, r)| r.find(target).map(|m| (*k, m)))?;
         if m.end() <= text.len() {
             span = m.range();
         }
