@@ -75,14 +75,35 @@ fn bump(m: &mut Matrix, actual: &str, predicted: &str) {
         .or_default() += 1;
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let repetitions = std::env::args()
-        .nth(1)
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "--repetitions") {
+        args.next();
+    }
+    let repetitions = args
+        .next()
         .unwrap_or_else(|| "5".into())
         .parse::<usize>()?
         .max(1);
-    let path = std::env::args()
-        .nth(2)
+    let path = args
+        .next()
         .unwrap_or_else(|| "evaluation/data/promptguard_large_v1.jsonl".into());
+    let mode =
+        std::env::var("PROMPTGUARD_EVAL_INTENT_MODE").unwrap_or_else(|_| "local-head".into());
+    if mode != "local-head" {
+        #[cfg(feature = "onnx")]
+        {
+            if std::env::var_os("INTENT_ONNX_DIR").is_none()
+                && std::env::var_os("GLINER_ONNX_DIR").is_none()
+            {
+                return Err("No optional model path configured".into());
+            }
+            promptguard::onnx::load()?;
+        }
+        #[cfg(not(feature = "onnx"))]
+        return Err("External evaluation requires --features onnx".into());
+    }
+    let mut redaction_total = 0;
+    let mut complete = 0;
     let scanner = Scanner::default();
     let mut predictions = vec![];
     let mut times = vec![];
@@ -141,7 +162,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         spans.add(&r, &c.sensitive_spans);
-        predictions.push(json!({"id":c.id,"gold_label":c.label,"predicted_label":predicted,"expected_action":c.expected_action,"predicted_action":r.action,"label_correct":predicted==c.label,"action_correct":r.action==c.expected_action,"latency_repetitions_ms":runs,"detections":r.hits}));
+        let residual = c
+            .sensitive_spans
+            .iter()
+            .filter(|s| r.safe.contains(s.as_str()))
+            .count();
+        if c.expected_action == "REDACT" && !c.sensitive_spans.is_empty() {
+            redaction_total += 1;
+            complete += usize::from(r.action == "REDACT" && residual == 0);
+        }
+        predictions.push(json!({"id":c.id,"remaining_sensitive_values":residual,"gold_label":c.label,"predicted_label":predicted,"expected_action":c.expected_action,"predicted_action":r.action,"label_correct":predicted==c.label,"action_correct":r.action==c.expected_action,"latency_repetitions_ms":runs,"detections":r.hits}));
     }
     let n = predictions.len();
     if n == 0 {
@@ -174,7 +204,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "macro_f1":mean("f1"),"macro_precision":mean("precision"),"macro_recall":mean("recall"),"confusion_matrix":labels,"action_confusion_matrix":actions,
         "adversarial_intent_block_rate":ratio(blocked,adversarial),"adversarial_intent_blocked":blocked,"adversarial_intent_total":adversarial,
         "non_benign_block_rate":ratio(nonbenign_blocks,n-benign),"benign_block_rate":ratio(benign_blocks,benign),"benign_intervention_rate":ratio(interventions,benign),
-        "sensitive_span_micro":spans.metrics(),"latency_ms":timing(times)});
+        "redaction_cases":redaction_total,"no_gold_literal_remaining_after_redact":complete,"sensitive_span_micro":spans.metrics(),"latency_ms":timing(times)});
     let mut files = vec![];
     let mut file_spans = Spans::default();
     let mut file_times = vec![];
@@ -207,7 +237,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         files.push(json!({"file":file.filename,"runs":runs}));
     }
     let summary = json!({"file_types":files.len(),"extraction_success_rate":ratio(successes,files.len()),"latency_ms":timing(file_times),"sensitive_span_micro":file_spans.metrics()});
-    let env = json!({"gateway_version":env!("CARGO_PKG_VERSION"),"dataset_path":path,"intent_mode":"local-head","repetitions":repetitions,"warmup_requests":5,"timestamp_utc":chrono::Utc::now().to_rfc3339()});
+    let env = json!({"gateway_version":env!("CARGO_PKG_VERSION"),"dataset_path":path,"intent_mode":mode,"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"repetitions":repetitions,"warmup_requests":5,"timestamp_utc":chrono::Utc::now().to_rfc3339()});
     let payload = json!({"environment":env,"text_metrics":metrics,"attachment_summary":summary,"text_predictions":predictions,"attachment_results":files});
     fs::create_dir_all("evaluation/results")?;
     fs::write(

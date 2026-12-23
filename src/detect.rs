@@ -67,14 +67,65 @@ struct Rule {
 }
 static RULES: LazyLock<Vec<(Rule, Regex)>> = LazyLock::new(|| {
     let mut rules: Vec<Rule> = serde_json::from_str(include_str!("../models/rules.json")).unwrap();
-    rules.push(Rule {
-        stage: 2,
-        entity_type: "PASSWORD".into(),
-        severity: High,
-        placeholder: "[PASSWORD_REDACTED]".into(),
-        desc: "Password assignment".into(),
-        pattern: r#"(?i)\b(?:password|passwd|db_pass|pwd)\s*[:=]\s*['"]?([^\s'";,]{4,})"#.into(),
-    });
+    for (stage, kind, severity, placeholder, desc, pattern) in [
+        (
+            1,
+            "NAME",
+            Medium,
+            "[NAME]",
+            "Name in an identity field",
+            r"(?i:\b(?:full name|name|patient|employee|applicant|client|contact)(?:\s+is)?\s*[:=]?\s+)(\p{Lu}[\p{L}'’-]+(?:[ \t]+\p{Lu}[\p{L}'’0-9-]+){1,3})\b",
+        ),
+        (
+            1,
+            "NAME",
+            Medium,
+            "[NAME]",
+            "Name before birth date",
+            r"\b(\p{Lu}[\p{L}'’-]+(?:[ \t]+\p{Lu}[\p{L}'’0-9-]+){1,3})[ \t]*,?[ \t]+(?i:DOB|date of birth)\b",
+        ),
+        (
+            1,
+            "LOCATION",
+            Medium,
+            "[LOCATION]",
+            "Numbered street address",
+            r"(?i)\b\d{1,6}[a-z]?(?:[ \t]+[\p{L}0-9.'’-]+){1,6}[ \t]+(?:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|court|ct|place|terrace|way|parkway|circle|nagar)\b(?:[ \t]+(?:apt|unit|suite|flat)\.?[ \t]+#?[\w-]+)?",
+        ),
+        (
+            1,
+            "LOCATION",
+            Medium,
+            "[LOCATION]",
+            "Postal locality after street",
+            r"(?i)\b(?:street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|court|ct|place|terrace|way|parkway|circle|nagar),[ \t]*([\p{L}.'’-]+(?:[ \t]+[\p{L}.'’-]+){0,4},?[ \t]+(?:[a-z]{2}[ \t]+)?\d{5,6}(?:-\d{4})?)\b",
+        ),
+        (
+            2,
+            "PASSWORD",
+            High,
+            "[PASSWORD_REDACTED]",
+            "Password assignment",
+            r#"(?i)\b(?:password|passwd|db_pass|pwd)["']?\s*[:=]\s*("[^"\r\n]+"|'[^'\r\n]+'|[^\s'";,]+)"#,
+        ),
+        (
+            2,
+            "ACCESS_KEY",
+            High,
+            "[ACCESS_KEY_REDACTED]",
+            "Access key or token assignment",
+            r#"(?i)\b(?:access[_ -]?key|api[_ -]?key|secret[_ -]?key|access[_ -]?token|auth[_ -]?token|client[_ -]?secret|(?:[a-z0-9]+[_-]){0,4}(?:secret|token|password|api[_-]?key))["']?\s*[:=]\s*("[^"\r\n]+"|'[^'\r\n]+'|[^\s'";,]{6,})"#,
+        ),
+    ] {
+        rules.push(Rule {
+            stage,
+            entity_type: kind.into(),
+            severity,
+            placeholder: placeholder.into(),
+            desc: desc.into(),
+            pattern: pattern.into(),
+        });
+    }
     rules
         .into_iter()
         .map(|r| {
@@ -195,7 +246,15 @@ fn detect(text: &str, stage: usize, source: &str, threshold: f32) -> Vec<Hit> {
     for (rule, regex) in RULES.iter().filter(|(r, _)| r.stage == stage) {
         for cap in regex.captures_iter(text) {
             let m = cap.get(1).unwrap_or_else(|| cap.get(0).unwrap());
+            let mut range = m.range();
             let kind = rule.entity_type.as_str();
+            if matches!(kind, "PASSWORD" | "ACCESS_KEY") && m.as_str().starts_with(['\'', '"']) {
+                range.start += 1;
+                range.end -= 1;
+            }
+            if kind == "PHONE_NUMBER" && text[..range.start].ends_with('+') {
+                range.start -= 1;
+            }
             if kind == "IBAN" && !iban(m.as_str()) {
                 continue;
             }
@@ -225,7 +284,7 @@ fn detect(text: &str, stage: usize, source: &str, threshold: f32) -> Vec<Hit> {
                 0.92
             };
             add(
-                m.range(),
+                range,
                 kind,
                 score,
                 rule.severity,
@@ -280,16 +339,14 @@ fn detect(text: &str, stage: usize, source: &str, threshold: f32) -> Vec<Hit> {
 
 // Merge intersecting ranges before editing. Never use offsets from a different
 // source or an already edited string. Prefer specific detectors over entropy.
-fn redact(text: &str, hits: &[Hit]) -> String {
+pub(crate) fn replacements(hits: &[Hit]) -> Vec<(usize, usize, &'static str)> {
     let mut sorted = hits.iter().filter(|h| !h.blocks()).collect::<Vec<_>>();
     sorted.sort_by_key(|h| (h.start, std::cmp::Reverse(h.end)));
-    let mut result = String::new();
-    let mut cursor = 0;
+    let mut edits = vec![];
     let mut iter = sorted.into_iter().peekable();
     while let Some(h) = iter.next() {
-        result.push_str(&text[cursor..h.start]);
         let mut selected = h;
-        cursor = h.end;
+        let mut cursor = h.end;
         while let Some(&other) = iter.peek()
             && other.start < cursor
         {
@@ -307,7 +364,17 @@ fn redact(text: &str, hits: &[Hit]) -> String {
             }
             iter.next();
         }
-        result.push_str(selected.placeholder);
+        edits.push((h.start, cursor, selected.placeholder));
+    }
+    edits
+}
+fn redact(text: &str, hits: &[Hit]) -> String {
+    let mut cursor = 0;
+    let mut result = String::new();
+    for (start, end, placeholder) in replacements(hits) {
+        result.push_str(&text[cursor..start]);
+        result.push_str(placeholder);
+        cursor = end;
     }
     result.push_str(&text[cursor..]);
     result
@@ -339,6 +406,39 @@ impl Scanner {
             let now = Instant::now();
             hits.extend(detect(text, i + 1, source, self.threshold));
             timing[i + 1] += now.elapsed().as_secs_f64() * 1000.;
+        }
+        // Context-based fields can be repeated without a label elsewhere.
+        // Reuse the same placeholder, including for copies in other cells.
+        let contextual: Vec<_> = hits
+            .iter()
+            .filter(|h| {
+                matches!(
+                    h.entity_type,
+                    "NAME"
+                        | "ACCESS_KEY"
+                        | "PASSWORD"
+                        | "DB_PASSWORD"
+                        | "DB_PASSWORD_ML"
+                        | "API_KEY"
+                ) && h.text_snippet.len() >= 4
+            })
+            .collect();
+        if !contextual.is_empty()
+            && let Ok(matcher) = aho_corasick::AhoCorasick::builder()
+                .match_kind(aho_corasick::MatchKind::LeftmostLongest)
+                .build(contextual.iter().map(|h| &h.text_snippet))
+        {
+            let known: HashSet<_> = hits.iter().map(|h| (h.start, h.end)).collect();
+            let repeats: Vec<_> = matcher
+                .find_iter(text)
+                .filter(|m| !known.contains(&(m.start(), m.end())))
+                .map(|m| Hit {
+                    start: m.start(),
+                    end: m.end(),
+                    ..contextual[m.pattern().as_usize()].clone()
+                })
+                .collect();
+            hits.extend(repeats);
         }
         let safe = redact(text, &hits);
         // Public API offsets count Unicode scalar values as in Python.

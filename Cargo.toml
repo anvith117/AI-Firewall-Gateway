@@ -6,6 +6,8 @@ default-run = "promptguard"
 
 [dependencies]
 axum = "0.8"
+aho-corasick = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 base64 = "0.22"
 chrono = "0.4"
 dotenvy = "0.15"
@@ -22,7 +24,6 @@ tempfile = "3"
 zip = {version = "4", default-features = false, features = ["deflate"]}
 quick-xml = "0.38"
 image = {version = "0.25", default-features = false, features = ["png", "jpeg","gif","bmp","tiff","webp"]}
-lopdf = {version = "0.38", default-features = false}
 wait-timeout = "0.2"
 rand_mt = {version = "6.1", default-features = false}
 gliner = {package="gline-rs", version="1.1",features=["load-dynamic"], optional=true}

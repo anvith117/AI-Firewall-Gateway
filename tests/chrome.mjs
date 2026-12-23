@@ -35,6 +35,16 @@ try {
     if (expected === 'REDACT') assert.equal(result.redacted_prompt, 'Contact [EMAIL_ADDRESS]');
     console.log('Worker', expected);
   }
+  await tab.goto('http://127.0.0.1:8000/dashboard');
+  await tab.waitForSelector('#legend div');
+  await tab.click('button[data-view="sandbox"]');
+  await tab.select('#scenario', 'Personal data');
+  await tab.click('#inspect button');
+  await tab.waitForSelector('#result h2');
+  assert.equal(await tab.$eval('#result h2', el => el.textContent),'REDACT');
+  assert.equal(await tab.$$eval('#result details', nodes => nodes.length),4);
+  assert.match(await tab.$eval('#result article:last-child pre', el => el.textContent), /\[EMAIL_ADDRESS\]/);
+  console.log('Dashboard analytics and sandbox passed');
   // Chrome still performs manifest matching and injects both script worlds.
   // Intercept every page request locally before navigating to a matched URL.
   await tab.setRequestInterception(true);

@@ -1,8 +1,9 @@
 use axum::{
     Json, Router,
+    body::Body,
     extract::{ConnectInfo, DefaultBodyLimit, OriginalUri, Query, State},
     http::StatusCode,
-    response::Html,
+    response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
 use promptguard::{
@@ -28,6 +29,7 @@ struct Gateway {
     client: reqwest::Client,
     mock: bool,
     slots: Arc<Semaphore>,
+    wait: Duration,
 }
 type App = Arc<Gateway>;
 type Reply = (StatusCode, Json<Value>);
@@ -45,11 +47,12 @@ async fn scan(
     app: &App,
     f: impl FnOnce(Scanner) -> Report + Send + 'static,
 ) -> Result<Report, Reply> {
-    let permit = app
-        .slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "Scanner busy"))?;
+    // Tokio serves waiters in FIFO order. Keep the permit with the blocking
+    // job even if the HTTP caller disconnects during an inspection.
+    let permit = tokio::time::timeout(app.wait, app.slots.clone().acquire_owned())
+        .await
+        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "Scan queue timeout"))?
+        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, "Scanner stopped"))?;
     let scanner = app.scanner.clone();
     spawn_blocking(move || {
         let _permit = permit;
@@ -77,7 +80,7 @@ async fn chat(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     OriginalUri(uri): OriginalUri,
     Json(input): Json<Chat>,
-) -> Result<Reply, Reply> {
+) -> Result<Response, Reply> {
     let start = Instant::now();
     let id = format!("req-{}", &Uuid::new_v4().simple().to_string()[..12]);
     let ui = uri.path() == "/api/chat";
@@ -87,9 +90,7 @@ async fn chat(
             "Invalid model or provider",
         )
     })?;
-    if input.stream == Some(true) {
-        return Err(error(StatusCode::BAD_REQUEST, "Streaming is unsupported"));
-    }
+    let stream = input.stream == Some(true) && !ui;
     if input.messages.is_empty()
         || input.messages.len() > 128
         || input.messages.iter().any(|m| {
@@ -133,14 +134,17 @@ async fn chat(
     let user = input.user.unwrap_or_else(|| "employee-default".into());
     let report = scan(&app, move |s| s.process(input.messages)).await?;
     let blocked = report.action == "BLOCK";
-    let (status, mut result) = if blocked {
+    let (status, mut result, upstream) = if blocked {
         let violations:Vec<_>=report.hits.iter().map(|m|json!({"stage":m.stage_name,"type":m.entity_type,"snippet":m.text_snippet,"severity":m.severity})).collect();
         (
             StatusCode::FORBIDDEN,
             json!({"detail":{"error":"PromptGuard Security Policy Violation","request_id":id,"action":"BLOCK","blocked_by_stage":report.blocked_by,"reasons":report.reasons,"violations":violations}}),
+            None,
         )
     } else {
-        target.send(&app.client, &report.messages, app.mock).await
+        target
+            .request(&app.client, &report.messages, app.mock, stream)
+            .await
     };
     let ms = (start.elapsed().as_secs_f64() * 100000.).round() / 100.;
     if app
@@ -170,27 +174,75 @@ async fn chat(
             Json(
                 json!({"request_id":id,"message":{"role":"assistant","content":reply},"blocked":blocked,"security":report.analysis(false),"latency_ms":ms}),
             ),
-        ));
+        ).into_response());
+    }
+    if stream && status.is_success() {
+        let body = if let Some(response) = upstream {
+            // Forward SSE without buffering. No upstream is opened for a block.
+            Body::from_stream(futures_util::stream::try_unfold(
+                response,
+                |mut response| async move {
+                    response
+                        .chunk()
+                        .await
+                        .map(|chunk| chunk.map(|b| (b, response)))
+                },
+            ))
+        } else {
+            // Native JSON providers and mock completions use a single SSE delta.
+            let mut chunk = json!({"id":result["id"],"model":result["model"],"created":result["created"],
+                "object":"chat.completion.chunk","choices":[{"index":0,"delta":result["choices"][0]["message"],"finish_reason":null}]});
+            let first = chunk.to_string();
+            chunk["choices"][0]["delta"] = json!({});
+            chunk["choices"][0]["finish_reason"] = json!("stop");
+            Body::from(format!(
+                "data: {first}\n\ndata: {chunk}\n\ndata: [DONE]\n\n"
+            ))
+        };
+        return Ok((
+            status,
+            [
+                ("content-type", "text/event-stream"),
+                ("cache-control", "no-cache"),
+                ("x-promptguard-action", report.action),
+                ("x-request-id", &id),
+            ],
+            body,
+        )
+            .into_response());
     }
     if !blocked {
         result["promptguard_meta"] = json!({"request_id":id,"action":report.action,"redacted":report.action=="REDACT","detections_found":report.hits.len(),"provider":target.name,"latency_ms":ms});
     }
-    Ok((status, Json(result)))
+    Ok((status, Json(result)).into_response())
 }
 async fn demo(State(app): State<App>, Json(chat): Json<Chat>) -> Result<Json<Value>, Reply> {
     let target =
         Target::resolve(&chat).ok_or_else(|| error(StatusCode::BAD_REQUEST, "Invalid provider"))?;
-    let text = chat
+    let messages: Vec<_> = chat
         .messages
         .iter()
-        .filter(|m| m.role == "user")
-        .filter_map(|m| m.content.as_str())
+        .map(|m| {
+            let content = m.content.as_str().map(str::to_owned).unwrap_or_else(|| {
+                m.content
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|part| part["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            });
+            json!({"role":m.role,"content":content})
+        })
+        .collect();
+    let text = messages
+        .iter()
+        .filter(|m| m["role"] == "user")
+        .filter_map(|m| m["content"].as_str())
         .collect::<Vec<_>>()
         .join("\n");
     let mock = app.mock || !flag("ENABLE_LIVE_UNPROTECTED_DEMO", false);
-    let (status, response) = target
-        .send(&app.client, &[json!({"role":"user","content":text})], mock)
-        .await;
+    let (status, response) = target.send(&app.client, &messages, mock).await;
     Ok(Json(
         json!({"prompt_sent_to_llm":text,"llm_response":response["choices"][0]["message"]["content"],"status_code":status.as_u16(),"protected":false,"mock":mock,"warning":"Uninspected demonstration. Only use synthetic input."}),
     ))
@@ -215,8 +267,8 @@ async fn analytics(State(app): State<App>) -> Result<Json<Value>, Reply> {
 }
 async fn home(State(app): State<App>) -> Json<Value> {
     Json(
-        json!({"status":"Online","service":"PromptGuard AI Firewall Gateway","version":env!("CARGO_PKG_VERSION"),"mock_llm_mode":app.mock,
-        "endpoints":{"chat_completions":"/v1/chat/completions","inspect_prompt":"/api/inspect","audit_logs":"/api/audit-logs","analytics":"/api/analytics","dashboard":"/dashboard"}}),
+        json!({"status":"Online","service":env::var("APP_NAME").unwrap_or_else(|_|"PromptGuard AI Firewall Gateway".into()),"version":env::var("VERSION").unwrap_or_else(|_|env!("CARGO_PKG_VERSION").into()),"mock_llm_mode":app.mock,
+        "endpoints":{"chat_completions":"/v1/chat/completions","inspect_prompt":"/api/inspect","audit_logs":"/api/audit-logs","analytics":"/api/analytics","dashboard":"/dashboard","docs":"/docs","redoc":"/redoc","chat":"/api/chat"}}),
     )
 }
 #[tokio::main]
@@ -267,12 +319,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
+    let jobs = env::var("SCAN_CONCURRENCY")
+        .unwrap_or_else(|_| "4".into())
+        .parse::<usize>()?;
+    let seconds = env::var("SCAN_QUEUE_TIMEOUT_SECS")
+        .unwrap_or_else(|_| "30".into())
+        .parse::<u64>()?;
+    if !(1..=128).contains(&jobs) || !(1..=600).contains(&seconds) {
+        return Err("SCAN_CONCURRENCY must be 1..128 and SCAN_QUEUE_TIMEOUT_SECS 1..600".into());
+    }
     let state = Arc::new(Gateway {
         scanner,
-        audit: Audit::open(&path)?,
+        audit: Audit::open(&path)?.configure(
+            flag("AUDIT_STORE_ORIGINALS", false),
+            env::var("AUDIT_LOG_FILE").ok(),
+        )?,
         client,
         mock: flag("MOCK_LLM_MODE", true),
-        slots: Arc::new(Semaphore::new(4)),
+        slots: Arc::new(Semaphore::new(jobs)),
+        wait: Duration::from_secs(seconds),
     });
     let app = Router::new()
         .route(
@@ -282,6 +347,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/inspect", post(inspect))
         .layer(CorsLayer::permissive())
         .route("/", get(home))
+        .route(
+            "/openapi.json",
+            get(|| async {
+                (
+                    [("content-type", "application/json")],
+                    include_str!("../app/static/openapi.json"),
+                )
+            }),
+        )
+        .route(
+            "/docs",
+            get(|| async { Html(include_str!("../app/static/docs.html")) }),
+        )
+        .route(
+            "/redoc",
+            get(|| async { Html(include_str!("../app/static/redoc.html")) }),
+        )
         .route("/api/chat", post(chat))
         .route("/v1/chat/completions", post(chat))
         .route("/api/demo/unprotected", post(demo))

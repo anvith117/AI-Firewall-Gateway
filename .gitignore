@@ -11,3 +11,5 @@ build/
 .env
 /target
 /browser/target
+/training/target
+/models/external

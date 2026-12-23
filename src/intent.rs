@@ -8,7 +8,7 @@ use std::{collections::BTreeMap, sync::LazyLock};
 
 #[derive(Deserialize)]
 pub struct Spec {
-    classes: Vec<String>,
+    pub classes: Vec<String>,
     signals: BTreeMap<String, Vec<String>>,
     rules: Vec<(String, String)>,
     metadata: BTreeMap<String, Metadata>,
@@ -51,7 +51,7 @@ fn normalize(x: &mut [f32]) {
         }
     }
 }
-fn encode(text: &str) -> Vec<f32> {
+pub fn encode(text: &str) -> Vec<f32> {
     let lower = text.to_lowercase();
     let mut f = vec![0.0; 4128];
     let words = lower
@@ -114,7 +114,7 @@ fn hidden(weights: &mut &[f32], input: &[f32], n: usize) -> Vec<f32> {
     }
     out
 }
-fn probabilities(text: &str) -> Vec<f32> {
+pub fn probabilities(text: &str) -> Vec<f32> {
     let mut w = WEIGHTS.as_slice();
     let h = hidden(&mut w, &encode(text), 256);
     let mut y = hidden(&mut w, &h, 128);

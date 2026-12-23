@@ -1,0 +1,10 @@
+[package]
+name = "train-intent"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+promptguard = {path = ".."}
+tch = "0.22"
+serde_json = "1"

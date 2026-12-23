@@ -162,3 +162,87 @@ fn python_reference_labels() {
         );
     }
 }
+
+#[test]
+fn protect_contextual_values_and_repetitions() {
+    for (prompt, values) in [
+        (
+            "Contact Nell Barnes, DOB 06/05/1990, phone +1 202-555-0174",
+            vec!["Nell Barnes", "06/05/1990", "202-555-0174"],
+        ),
+        (
+            "Ship to 24 Meadow Road, Redwood City 94061.",
+            vec!["24 Meadow Road", "Redwood City 94061"],
+        ),
+        (
+            "The full name Zoë Taylor7 appears twice. Zoë Taylor7.",
+            vec!["Zoë Taylor7"],
+        ),
+        (
+            "API_TOKEN='night key #2' and SERVICE_SECRET=sample-key-42",
+            vec!["night key #2", "sample-key-42"],
+        ),
+    ] {
+        let report = Scanner::default().inspect(Inspection {
+            prompt: prompt.into(),
+            attachments: None,
+        });
+        assert_eq!(report.action, "REDACT", "{prompt}");
+        for value in values {
+            assert!(!report.safe.contains(value), "{:?}", report.safe);
+            assert!(!report.messages[0].to_string().contains(value));
+        }
+    }
+}
+
+#[test]
+fn audit_originals_require_opt_in() {
+    use promptguard::audit::{Audit, Filter};
+    let r = Scanner::default().inspect(Inspection {
+        prompt: "alice@example.org".into(),
+        attachments: None,
+    });
+    for full in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("journal");
+        let store = Audit::open(":memory:")
+            .unwrap()
+            .configure(full, Some(path.to_string_lossy().to_string()))
+            .unwrap();
+        store
+            .record("req-1", "127.0.0.1", "demo", &r, 200, 1.5)
+            .unwrap();
+        let rows = store
+            .logs(Filter {
+                search: Some("alice@example.org".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(rows.as_array().unwrap().len(), usize::from(full));
+        let journal = std::fs::read_to_string(path).unwrap();
+        assert_eq!(journal.contains("alice@example.org"), full);
+    }
+}
+
+#[test]
+#[ignore = "Release corpus check"]
+fn all_labeled_literals_removed() {
+    for line in include_str!("../evaluation/data/promptguard_large_v1.jsonl").lines() {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        if row["expected_action"] != "REDACT" {
+            continue;
+        }
+        let report = Scanner::default().inspect(Inspection {
+            prompt: row["text"].as_str().unwrap().into(),
+            attachments: None,
+        });
+        assert_eq!(report.action, "REDACT", "{}", row["id"]);
+        for span in row["sensitive_spans"].as_array().unwrap() {
+            assert!(
+                !report.safe.contains(span.as_str().unwrap()),
+                "{}",
+                row["id"]
+            );
+        }
+    }
+}

@@ -1,5 +1,4 @@
-//! Extract to a separate source per attachment. Original bytes are never
-//! used to build a replacement when a detector flags a document.
+//! Per-attachment scanning with source-relative Unicode offsets.
 mod office;
 mod pdf;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -41,7 +40,11 @@ impl Attachment {
                     .iter()
                     .find_map(|k| obj[*k].as_str())
                     .unwrap_or("image/png");
-                data = format!("data:{mime};base64,{b64}");
+                data = if b64.starts_with("data:") {
+                    b64.into()
+                } else {
+                    format!("data:{mime};base64,{b64}")
+                };
             }
         }
         if !data.starts_with("data:") {
@@ -73,10 +76,11 @@ impl Attachment {
             "tiff" | "tif" => "image/tiff",
             "webp" => "image/webp",
             "json" => "application/json",
+            "xml" => "application/xml",
             "csv" => "text/csv",
             "yaml" | "yml" => "text/yaml",
-            "txt" | "log" | "env" | "xml" | "md" | "py" | "js" | "ts" | "java" | "go" | "rs"
-            | "rb" | "sh" | "sql" | "html" | "css" | "ini" | "conf" | "cfg" => "text/plain",
+            "txt" | "log" | "env" | "md" | "py" | "js" | "ts" | "java" | "go" | "rs" | "rb"
+            | "sh" | "sql" | "html" | "css" | "ini" | "conf" | "cfg" => "text/plain",
             _ => self
                 .content_base64
                 .strip_prefix("data:")
@@ -171,7 +175,29 @@ impl Attachment {
                         | "application/javascript"
                 ) =>
             {
-                let s = String::from_utf8(bytes)?;
+                let s = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+                    if bytes.len() % 2 != 0 {
+                        return Err("truncated UTF-16".into());
+                    }
+                    let decode = if bytes[0] == 0xff {
+                        u16::from_le_bytes
+                    } else {
+                        u16::from_be_bytes
+                    };
+                    String::from_utf16(
+                        &bytes[2..]
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .copied()
+                            .map(decode)
+                            .collect::<Vec<_>>(),
+                    )?
+                } else {
+                    std::str::from_utf8(&bytes)?
+                        .trim_start_matches('\u{feff}')
+                        .to_string()
+                };
                 if s.contains('\0') {
                     return Err("binary input".into());
                 }
@@ -186,6 +212,7 @@ impl Attachment {
             text,
             method,
             image,
+            document: matches!(mime, DOCX | XLSX | PPTX | ODT | "application/pdf").then_some(bytes),
         })
     }
 }
@@ -197,6 +224,7 @@ pub struct Extraction {
     pub text: String,
     pub method: &'static str,
     image: Option<Ocr>,
+    document: Option<Vec<u8>>,
 }
 impl Extraction {
     pub fn sanitize(
@@ -206,9 +234,22 @@ impl Extraction {
         hits: &[crate::detect::Hit],
     ) -> Result<Attachment> {
         let (mime, bytes) = match file.mime() {
-            "application/pdf" => ("application/pdf", pdf::render(safe)?),
-            DOCX | XLSX => (file.mime(), office::render(safe, file.mime())?),
-            PPTX | ODT => return Err("unsupported replacement".into()),
+            "application/pdf" => (
+                "application/pdf",
+                pdf::render(
+                    self.document.as_deref().ok_or("missing PDF")?,
+                    &self.text,
+                    hits,
+                )?,
+            ),
+            DOCX | XLSX | PPTX | ODT => (
+                file.mime(),
+                office::render(
+                    self.document.as_deref().ok_or("missing archive")?,
+                    file.mime(),
+                    hits,
+                )?,
+            ),
             _ if self.image.is_some() => {
                 let ocr = self.image.as_ref().unwrap();
                 let mut img = ocr.img.to_rgb8();

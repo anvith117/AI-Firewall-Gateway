@@ -55,7 +55,12 @@ impl Target {
             .unwrap_or(&default);
         let &(name, model, url) = PROVIDERS
             .iter()
-            .find(|(n, _, _)| n.eq_ignore_ascii_case(provider))?;
+            .find(|(n, _, _)| n.eq_ignore_ascii_case(provider))
+            .or_else(|| {
+                PROVIDERS
+                    .iter()
+                    .find(|(n, _, _)| n.eq_ignore_ascii_case(&default))
+            })?;
         let model = chat
             .model
             .clone()
@@ -215,6 +220,16 @@ impl Target {
         messages: &[Value],
         mock: bool,
     ) -> (StatusCode, Value) {
+        let (status, data, _) = self.request(client, messages, mock, false).await;
+        (status, data)
+    }
+    pub async fn request(
+        &self,
+        client: &Client,
+        messages: &[Value],
+        mock: bool,
+        stream: bool,
+    ) -> (StatusCode, Value, Option<reqwest::Response>) {
         if mock || (self.key.is_empty() && self.name != "custom") {
             let mut r = self.completion(
                 &format!(
@@ -226,9 +241,13 @@ impl Target {
                 "stop",
             );
             r["model"] = json!(format!("{}-promptguard-secured", self.model));
-            return (StatusCode::OK, r);
+            return (StatusCode::OK, r, None);
         }
-        let req = client.post(&self.url).json(&self.payload(messages));
+        let mut payload = self.payload(messages);
+        if stream && payload.get("stream").is_some() {
+            payload["stream"] = json!(true);
+        }
+        let req = client.post(&self.url).json(&payload);
         let req = match self.name {
             "anthropic" => req
                 .header("x-api-key", &self.key)
@@ -243,17 +262,28 @@ impl Target {
                 return (
                     status,
                     json!({"error":"Upstream provider rejected the request"}),
+                    None,
                 );
+            }
+            if stream
+                && resp
+                    .headers()
+                    .get("content-type")
+                    .and_then(|h| h.to_str().ok())
+                    .is_some_and(|s| s.starts_with("text/event-stream"))
+            {
+                return (status, Value::Null, Some(resp));
             }
             if let Ok(value) = resp.json().await
                 && let Some(data) = self.normalize(value)
             {
-                return (status, data);
+                return (status, data, None);
             }
         }
         (
             StatusCode::BAD_GATEWAY,
             json!({"error":"Unavailable or invalid upstream response"}),
+            None,
         )
     }
 }
