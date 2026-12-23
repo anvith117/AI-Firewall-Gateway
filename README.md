@@ -4,7 +4,7 @@ This branch ports the gateway from [feat/chrome_extension at a7c32bc](https://gi
 
 ## Start locally
 
-Use stable Rust with Cargo and a C compiler for bundled SQLite. The tested toolchain was Rust 1.100.1 on Linux. Windows users can use WSL or a native Rust toolchain with the Visual Studio C++ build tools. For PDF and image inspection, put Poppler's `pdftotext` and `pdftoppm` and Tesseract with English data on PATH. On Ubuntu or WSL these are provided by `poppler-utils` and `tesseract-ocr`. Missing tools cause affected attachments to be held back.
+Use stable Rust with Cargo and a C compiler for bundled SQLite. The tested toolchain was Rust 1.100.1 on Linux. Windows users can use WSL or a native Rust toolchain with the Visual Studio C++ build tools. For PDF and image inspection, put Poppler's `pdftotext` and `pdftoppm`, MuPDF's `mutool` and Tesseract with English data on PATH. Install `poppler-utils mupdf-tools tesseract-ocr` on Debian or Ubuntu, including WSL. PDF redaction was tested with MuPDF 1.25.1. Missing tools cause affected attachments to be held back.
 
 ```sh
 git clone --branch rust --single-branch https://github.com/anvith117/AI-Firewall-Gateway.git
@@ -18,13 +18,17 @@ In Chrome, open `chrome://extensions`, enable Developer mode, choose **Load unpa
 
 **Evaluation limitation.** With the bundled classifier, the gateway blocked 421 of 1,050 synthetic adversarial prompts. Review [the full breakdown](evaluation/README.md) before relying on it. Use synthetic data for demos.
 
+See the [file-by-file migration audit](docs/PYTHON_PARITY.md), [verification results](evaluation/README.md) and [model setup](models/README.md).
+
 ## Interface
 
 | Route | Behavior |
 | --- | --- |
+| GET /docs, /redoc, /openapi.json | Swagger UI, ReDoc and local OpenAPI schema. The two interactive views load integrity-pinned assets from jsDelivr. |
+| GET /dashboard | Policy distribution, stage chart, searchable audit records, comparisons and sandbox presets |
 | GET /health | Gateway status |
 | POST /api/inspect | Inspect a prompt and optional attachments locally. Returns a verdict, per-stage matches and sanitized copies where available. |
-| POST /v1/chat/completions | Non-streaming OpenAI-style messages. Blocked requests return HTTP 403. Other responses include promptguard_meta. |
+| POST /v1/chat/completions | OpenAI-style chat. Blocks return HTTP 403. JSON responses include promptguard_meta. With stream=true, compatible providers stream SSE and buffered providers emit a single delta plus a stop event. |
 | POST /api/chat | Chat UI response with security analysis and a blocked flag |
 | GET /api/audit-logs | SQLite records filtered by action, search and limit from 1 to 500 |
 | GET /api/analytics | Action totals and detection counts by stage |
@@ -34,7 +38,7 @@ In Chrome, open `chrome://extensions`, enable Developer mode, choose **Load unpa
 curl http://localhost:8000/api/inspect -H 'Content-Type: application/json' -d '{"prompt":"Send updates to alex@example.org"}'
 ```
 
-Attach files in `attachments` on an inspection or a chat message. Each item carries `filename`, `content_base64` (raw base64 or a data URI), and optional `mime_type`. Chat also accepts inline OpenAI image URLs containing data URIs, Anthropic base64 source blocks and Gemini inline data. Remote references are blocked. Messages are rebuilt from inspected content. Streaming, tool calls and arbitrary passthrough fields are outside this interface.
+Attach files in `attachments` on an inspection or a chat message. Each item carries `filename`, `content_base64` (raw base64 or a data URI), and optional `mime_type`. Chat also accepts inline OpenAI image URLs containing data URIs, Anthropic base64 source blocks and Gemini inline data. Remote references are blocked. Messages are rebuilt from inspected content. Tool calls and arbitrary passthrough fields are outside this interface.
 
 ## Configuration
 
@@ -42,9 +46,13 @@ The gateway reads environment variables and an optional local `.env`. Keep keys 
 
 | Setting | Default or use |
 | --- | --- |
+| SCAN_CONCURRENCY | 4 concurrent scans. Range 1–128. Excess work waits in FIFO order. |
+| SCAN_QUEUE_TIMEOUT_SECS | 30 seconds. Range 1–600. Expired waits return 503 without forwarding. |
+| AUDIT_STORE_ORIGINALS | false. Explicitly enabling it stores sensitive prompts and matches. |
+| AUDIT_LOG_FILE | Optional JSON lines file alongside SQLite. See the [privacy notes](docs/PRIVACY_AND_LOGGING.md). |
 | HOST, PORT | 127.0.0.1 and 8000 |
 | MOCK_LLM_MODE | true. Set false for real forwarding. Hosted providers without a key fall back to mock responses. |
-| LLM_PROVIDER | openai. A request may select openai, anthropic, gemini, groq, mistral, cohere or custom. |
+| LLM_PROVIDER | openai. A request may select openai, anthropic, gemini, groq, mistral, cohere or custom. Unrecognized names fall back to the configured default. |
 | Provider key | OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, MISTRAL_API_KEY, COHERE_API_KEY or CUSTOM_API_KEY |
 | CUSTOM_LLM_URL | http://localhost:11434/v1/chat/completions. A custom server can be used without a key. |
 | UPSTREAM_LLM_URL | Optional trusted override for all providers. Gemini appends its model path. |
@@ -58,7 +66,9 @@ The detector uses a local residual neural network, regex rules, credential entro
 
 ## Attachment behavior
 
-Text files are sanitized as UTF-8. For flagged PDFs, DOCX and XLSX files the gateway generates a new document from sanitized text. This loses layout, metadata, images, formulas and sheet structure. The PDF writer uses an ASCII font. Flagged images are returned as PNG with entire affected OCR lines covered. PPTX and ODT text can be inspected, but flagged versions are blocked because no replacement writer is provided. OCR and document extraction can miss embedded content. See [limitations](docs/THREAT_MODEL.md) and [audit handling](docs/PRIVACY_AND_LOGGING.md).
+UTF-8 and BOM-marked UTF-16 text is sanitized to UTF-8. The Office writer edits text inside DOCX, XLSX, PPTX and ODT packages. It keeps unaffected runs, tables, worksheet boundaries, formulas and styles. A sensitive numeric or formula cell becomes a text placeholder. The writer checks for residual findings and withholds files it cannot sanitize.
+
+PDF processing preserves the page tree. MuPDF removes matching content and adds placeholder labels where they fit. If a match cannot be positioned, its page is blanked. Image OCR masks affected lines in PNG output. Embedded objects, hidden metadata, mixed text and image pages and OCR errors can still leave sensitive material. Review sanitized copies before sharing them. See the [threat model](docs/THREAT_MODEL.md).
 
 ## Test and rebuild
 
@@ -72,7 +82,7 @@ node --test tests/*.js
 cargo run --release --locked --bin evaluate -- 5
 ```
 
-The HTTP suite launches a local capture server and exercises all seven provider adapters with synthetic responses. To run the additional worker-to-gateway test, start a default gateway and set `PROMPTGUARD_LIVE_TEST=1` before running the Node tests. These tests use a simulated Chrome messaging API. Check real sites separately using [the browser test sheet](evaluation/extension_e2e_template.csv).
+The [Chrome workflow](.github/workflows/chrome.yml) runs the packaged extension in Chrome for Testing with six locally intercepted site fixtures. It also checks the popup status, gateway verdicts and dashboard. The HTTP suite launches a local capture server and exercises all seven provider adapters with synthetic responses. To run the additional worker-to-gateway test, start a default gateway and set `PROMPTGUARD_LIVE_TEST=1` before running the Node tests. These tests use a simulated Chrome messaging API. Check real sites separately using [the browser test sheet](evaluation/extension_e2e_template.csv).
 
 Rebuild the included browser artifacts after editing `browser/src/lib.rs`. Use a POSIX shell, including Git Bash or WSL.
 
