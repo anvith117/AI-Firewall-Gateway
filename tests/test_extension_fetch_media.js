@@ -49,7 +49,17 @@ function createHarness(inspectResult) {
       return { ok: true, status: 200 };
     },
   };
-  class FakeXMLHttpRequest {}
+  class FakeXMLHttpRequest {
+    open(method, resource) { this.resource = resource; }
+    setRequestHeader() {}
+    send(body) {
+      if (this.resource.includes('localhost')) {
+        this.status = 200;
+        this.responseText = inspectResult === null ? '{' : JSON.stringify(inspectResult);
+      } else state.forwarded = body;
+    }
+    abort() { state.aborted = true; }
+  }
   const context = {
     window,
     FormData,
@@ -71,7 +81,7 @@ function createHarness(inspectResult) {
     console: { log() {}, warn() {}, error() {} },
   };
   vm.runInNewContext(source, context);
-  return { state, fetch: window.fetch };
+  return { state, fetch: window.fetch, XHR: FakeXMLHttpRequest };
 }
 
 test('Gemini multipart media is inspected and replaced before fetch', async () => {
@@ -109,4 +119,33 @@ test('Gemini multipart media is inspected and replaced before fetch', async () =
   assert.equal(outgoing.get('prompt'), 'Summarize [EMAIL_ADDRESS]');
   assert.equal(await outgoing.get('file').text(), '%PDF sanitized copy');
   assert.equal(harness.state.forwarded.init.headers.has('content-type'), false);
+});
+
+const url = 'https://chatgpt.com/backend-api/conversation';
+const request = (...parts) => JSON.stringify({messages: parts.map(text => ({content:{parts:[text]}}))});
+
+test('fetch holds missing, unchanged and incomplete multi-message redactions', async () => {
+  for (const redacted_prompt of [undefined, '', 'alice@example.org', '[EMAIL_ADDRESS]']) {
+    const harness = createHarness({action:'REDACT', redacted_prompt});
+    const body = redacted_prompt === '[EMAIL_ADDRESS]'
+      ? request('alice@example.org', 'old text') : request('alice@example.org');
+    const response = await harness.fetch(url, {method:'POST', body});
+    assert.equal(response.status, 403);
+    assert.equal(harness.state.forwarded, null);
+  }
+});
+
+test('XHR requires a parsed verdict and a complete redaction', () => {
+  for (const result of [null, {action:'REDACT'}, {action:'REDACT',redacted_prompt:''}, {action:'UNKNOWN'}, {action:'ALLOW'}]) {
+    const harness = createHarness(result);
+    const xhr = new harness.XHR();
+    xhr.open('POST',url);
+    const body = request('hello');
+    xhr.send(body);
+    if (result?.action === 'ALLOW') assert.equal(harness.state.forwarded,body);
+    else {
+      assert.equal(harness.state.aborted,true);
+      assert.equal(harness.state.forwarded,null);
+    }
+  }
 });

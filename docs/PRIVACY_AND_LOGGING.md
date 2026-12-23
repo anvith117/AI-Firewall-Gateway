@@ -1,4 +1,8 @@
-# Local audit data
+# Audit data
+
+In the [production profile](DEPLOYMENT.md), original logging is forbidden. SQLite and the optional journal omit prompt previews, supplied user identifiers, IP addresses and snippets. Prior rows remain unchanged. The following defaults apply to local mode.
+
+## Local mode
 
 The chat routes record request ID, UTC time, client IP, user ID, policy action, status, latency, detection types, offsets and scores in SQLite. By default, new rows use a fixed marker for the original prompt and a maximum of 120 characters from the policy output for the preview. An allowed prompt can appear in this preview. Detectors can miss sensitive values. Treat the database as confidential. Existing rows from previous versions may contain full prompts and raw matches.
 

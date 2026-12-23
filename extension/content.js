@@ -1320,7 +1320,7 @@
     const result = await inspectPrompt(promptText, attachments);
 
     if (!result) {
-      // Gateway offline — show warning but allow through
+      // Gateway offline — keep the original submission on hold
       removeOverlay();
       showOverlayError('Could not connect to PromptGuard gateway (localhost:8000). Prompt was not inspected.', [], attachments);
       isProcessing = false;

@@ -2,6 +2,10 @@
 
 This branch ports the gateway from [feat/chrome_extension at a7c32bc](https://github.com/anvith117/AI-Firewall-Gateway/tree/a7c32bc03f824c921fcd4d5e6bbba7f98e1c8e34). The Axum server handles detection, attachment processing, policy, provider requests, SQLite auditing and the dashboard API. The Chrome worker runs inspection requests and validates responses in Rust compiled to WebAssembly. JavaScript handles Chrome events, page interception, UI and DOM updates.
 
+## Private deployment
+
+Use the [authenticated deployment guide](docs/DEPLOYMENT.md) for the non-root container, separate service and administrative credentials, inspection-only mode, forwarding restrictions and operational limits. The local demo below is unauthenticated. Only the authenticated profile may bind outside loopback.
+
 ## Start locally
 
 Use stable Rust with Cargo and a C compiler for bundled SQLite. The tested toolchain was Rust 1.100.1 on Linux. Windows users can use WSL or a native Rust toolchain with the Visual Studio C++ build tools. For PDF and image inspection, put Poppler's `pdftotext` and `pdftoppm`, MuPDF's `mutool` and Tesseract with English data on PATH. Install `poppler-utils mupdf-tools tesseract-ocr` on Debian or Ubuntu, including WSL. PDF redaction was tested with MuPDF 1.25.1. Missing tools cause affected attachments to be held back.

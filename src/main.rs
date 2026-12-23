@@ -1,3 +1,4 @@
+mod production;
 use axum::{
     Json, Router,
     body::Body,
@@ -28,6 +29,8 @@ struct Gateway {
     audit: Audit,
     client: reqwest::Client,
     mock: bool,
+    hardened: bool,
+    audit_failed: std::sync::atomic::AtomicBool,
     slots: Arc<Semaphore>,
     wait: Duration,
 }
@@ -81,9 +84,32 @@ async fn chat(
     OriginalUri(uri): OriginalUri,
     Json(input): Json<Chat>,
 ) -> Result<Response, Reply> {
+    if app.audit_failed.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(error(StatusCode::SERVICE_UNAVAILABLE, "Audit unavailable"));
+    }
     let start = Instant::now();
     let id = format!("req-{}", &Uuid::new_v4().simple().to_string()[..12]);
     let ui = uri.path() == "/api/chat";
+    if app.hardened
+        && (input
+            .provider
+            .as_deref()
+            .is_some_and(|p| Some(p) != env::var("LLM_PROVIDER").ok().as_deref())
+            || input
+                .model
+                .as_deref()
+                .is_some_and(|m| m.contains(['/', ':']) || m.contains(".."))
+            || input.max_tokens.is_some_and(|n| !(1..=8192).contains(&n))
+            || input
+                .messages
+                .iter()
+                .any(|m| !matches!(m.role.as_str(), "user" | "assistant")))
+    {
+        return Err(error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Provider, model, role or output limit outside policy",
+        ));
+    }
     let target = Target::resolve(&input).ok_or_else(|| {
         error(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -135,7 +161,7 @@ async fn chat(
     let report = scan(&app, move |s| s.process(input.messages)).await?;
     let blocked = report.action == "BLOCK";
     let (status, mut result, upstream) = if blocked {
-        let violations:Vec<_>=report.hits.iter().map(|m|json!({"stage":m.stage_name,"type":m.entity_type,"snippet":m.text_snippet,"severity":m.severity})).collect();
+        let violations:Vec<_>=report.hits.iter().map(|m|json!({"stage":m.stage_name,"type":m.entity_type,"snippet":if app.hardened { "[not recorded]" } else { m.text_snippet.as_str() },"severity":m.severity})).collect();
         (
             StatusCode::FORBIDDEN,
             json!({"detail":{"error":"PromptGuard Security Policy Violation","request_id":id,"action":"BLOCK","blocked_by_stage":report.blocked_by,"reasons":report.reasons,"violations":violations}}),
@@ -147,20 +173,32 @@ async fn chat(
             .await
     };
     let ms = (start.elapsed().as_secs_f64() * 100000.).round() / 100.;
-    if app
-        .audit
-        .record(
-            &id,
-            &addr.ip().to_string(),
-            &user,
-            &report,
-            status.as_u16(),
-            ms,
-        )
-        .is_err()
-    {
-        eprintln!("Audit write failed for {id}");
-    }
+    let audit_app = app.clone();
+    let audit_id = id.clone();
+    let report = spawn_blocking(move || {
+        if audit_app
+            .audit
+            .record(
+                &audit_id,
+                &addr.ip().to_string(),
+                &user,
+                &report,
+                status.as_u16(),
+                ms,
+            )
+            .is_err()
+        {
+            eprintln!("Audit write failed for {audit_id}");
+            if audit_app.hardened {
+                audit_app
+                    .audit_failed
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
+        }
+        report
+    })
+    .await
+    .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Audit unavailable"))?;
     if ui {
         let reply = if blocked {
             Value::Null
@@ -254,14 +292,19 @@ async fn logs(State(app): State<App>, Query(q): Query<Filter>) -> Result<Json<Va
             "Limit must be 1 to 500",
         ));
     }
-    app.audit
-        .logs(q)
+    if q.search.as_ref().is_some_and(|s| s.len() > 256) {
+        return Err(error(StatusCode::BAD_REQUEST, "Search is too long"));
+    }
+    spawn_blocking(move || app.audit.logs(q))
+        .await
+        .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Audit unavailable"))?
         .map(Json)
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Audit log unavailable"))
 }
 async fn analytics(State(app): State<App>) -> Result<Json<Value>, Reply> {
-    app.audit
-        .analytics()
+    spawn_blocking(move || app.audit.analytics())
+        .await
+        .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Analytics unavailable"))?
         .map(Json)
         .map_err(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "Analytics unavailable"))
 }
@@ -270,6 +313,27 @@ async fn home(State(app): State<App>) -> Json<Value> {
         json!({"status":"Online","service":env::var("APP_NAME").unwrap_or_else(|_|"PromptGuard AI Firewall Gateway".into()),"version":env::var("VERSION").unwrap_or_else(|_|env!("CARGO_PKG_VERSION").into()),"mock_llm_mode":app.mock,
         "endpoints":{"chat_completions":"/v1/chat/completions","inspect_prompt":"/api/inspect","audit_logs":"/api/audit-logs","analytics":"/api/analytics","dashboard":"/dashboard","docs":"/docs","redoc":"/redoc","chat":"/api/chat"}}),
     )
+}
+async fn ready(State(app): State<App>) -> StatusCode {
+    if !app.audit_failed.load(std::sync::atomic::Ordering::Acquire)
+        && spawn_blocking(move || app.audit.ready())
+            .await
+            .unwrap_or(false)
+    {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
+}
+async fn shutdown() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("SIGTERM listener");
+        tokio::select! {_=tokio::signal::ctrl_c()=>{},_=term.recv()=>{}}
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
 }
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -281,6 +345,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Build with --features onnx to load optional models".into());
     }
     let host = env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    let hardened = production::enabled(&host)?;
+    let forward = hardened && production::forward()?;
+    if hardened
+        && (flag("AUDIT_STORE_ORIGINALS", false) || flag("ENABLE_LIVE_UNPROTECTED_DEMO", false))
+    {
+        return Err("Original logging and unprotected demos are forbidden in production".into());
+    }
     let port = env::var("PORT")
         .unwrap_or_else(|_| "8000".into())
         .parse::<u16>()?;
@@ -290,6 +361,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             env::var("LOGS_DIR").unwrap_or_else(|_| "logs".into())
         )
     });
+    if hardened && (path.is_empty() || path == ":memory:") {
+        return Err("Use a persistent production audit database".into());
+    }
     if let Some(dir) = std::path::Path::new(&path).parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -315,7 +389,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .min(64)
             << 20,
     };
+    if hardened
+        && (!scanner.media
+            || !scanner.stages.iter().all(|s| *s)
+            || threshold > 0.65
+            || scanner.max_bytes == 0)
+    {
+        return Err("Production requires all scanners, positive attachment size and intent threshold <= 0.65".into());
+    }
     let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
@@ -328,71 +411,101 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !(1..=128).contains(&jobs) || !(1..=600).contains(&seconds) {
         return Err("SCAN_CONCURRENCY must be 1..128 and SCAN_QUEUE_TIMEOUT_SECS 1..600".into());
     }
+    let audit = Audit::open(&path)?.configure(
+        flag("AUDIT_STORE_ORIGINALS", false),
+        env::var("AUDIT_LOG_FILE").ok(),
+    )?;
     let state = Arc::new(Gateway {
         scanner,
-        audit: Audit::open(&path)?.configure(
-            flag("AUDIT_STORE_ORIGINALS", false),
-            env::var("AUDIT_LOG_FILE").ok(),
-        )?,
+        hardened,
+        audit_failed: false.into(),
+        audit: if hardened {
+            audit.metadata_only()
+        } else {
+            audit
+        },
         client,
-        mock: flag("MOCK_LLM_MODE", true),
+        mock: !hardened && flag("MOCK_LLM_MODE", true),
         slots: Arc::new(Semaphore::new(jobs)),
         wait: Duration::from_secs(seconds),
     });
-    let app = Router::new()
-        .route(
-            "/health",
-            get(|| async { Json(json!({"status":"healthy"})) }),
-        )
-        .route("/api/inspect", post(inspect))
-        .layer(CorsLayer::permissive())
-        .route("/", get(home))
-        .route(
-            "/openapi.json",
-            get(|| async {
-                (
-                    [("content-type", "application/json")],
-                    include_str!("../app/static/openapi.json"),
-                )
-            }),
-        )
-        .route(
-            "/docs",
-            get(|| async { Html(include_str!("../app/static/docs.html")) }),
-        )
-        .route(
-            "/redoc",
-            get(|| async { Html(include_str!("../app/static/redoc.html")) }),
-        )
-        .route("/api/chat", post(chat))
-        .route("/v1/chat/completions", post(chat))
-        .route("/api/demo/unprotected", post(demo))
+    let common = Router::new().route("/api/inspect", post(inspect));
+    let common = if hardened {
+        common
+    } else {
+        common.layer(CorsLayer::permissive())
+    };
+    let common = common
         .route("/api/audit-logs", get(logs))
         .route("/api/analytics", get(analytics))
         .route(
-            "/chat",
-            get(|| async { Html(include_str!("../app/static/index.html")) }),
-        )
-        .route(
-            "/demo",
-            get(|| async { Html(include_str!("../app/static/demo.html")) }),
-        )
-        .route(
             "/dashboard",
             get(|| async { Html(include_str!("../app/static/dashboard.html")) }),
-        )
-        .nest_service("/static", ServeDir::new("app/static"))
-        .layer(DefaultBodyLimit::max(96 << 20))
+        );
+    let common = if forward || !hardened {
+        common
+            .route("/api/chat", post(chat))
+            .route("/v1/chat/completions", post(chat))
+    } else {
+        common
+    };
+    let app = if hardened {
+        production::routes(common)?
+    } else {
+        common
+            .route("/", get(home))
+            .route(
+                "/openapi.json",
+                get(|| async {
+                    (
+                        [("content-type", "application/json")],
+                        include_str!("../app/static/openapi.json"),
+                    )
+                }),
+            )
+            .route(
+                "/docs",
+                get(|| async { Html(include_str!("../app/static/docs.html")) }),
+            )
+            .route(
+                "/redoc",
+                get(|| async { Html(include_str!("../app/static/redoc.html")) }),
+            )
+            .route("/api/demo/unprotected", post(demo))
+            .route(
+                "/chat",
+                get(|| async { Html(include_str!("../app/static/index.html")) }),
+            )
+            .route(
+                "/demo",
+                get(|| async { Html(include_str!("../app/static/demo.html")) }),
+            )
+            .nest_service("/static", ServeDir::new("app/static"))
+            .layer(DefaultBodyLimit::max(96 << 20))
+    };
+    let health = Router::new().route(
+        "/health",
+        get(|| async { Json(json!({"status":"healthy"})) }),
+    );
+    let health = if hardened {
+        health
+    } else {
+        health.layer(CorsLayer::permissive())
+    };
+    let app = app
+        .merge(health)
+        .route("/ready", get(ready))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
-    println!(
-        "PromptGuard listening at http://{}/chat",
-        listener.local_addr()?
-    );
+    if !hardened && !listener.local_addr()?.ip().is_loopback() {
+        return Err("Local mode must use loopback".into());
+    }
+    println!("PromptGuard listening at http://{}", listener.local_addr()?);
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(shutdown())
     .await?;
     Ok(())
 }

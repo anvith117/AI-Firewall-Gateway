@@ -12,6 +12,7 @@ base64 = "0.22"
 chrono = "0.4"
 dotenvy = "0.15"
 libm = "0.2"
+subtle = "2.6"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rusqlite = {version = "0.37", features = ["bundled"]}

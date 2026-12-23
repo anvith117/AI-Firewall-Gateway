@@ -1,0 +1,13 @@
+**
+!Cargo.toml
+!Cargo.lock
+!src/
+!src/**
+!models/
+!models/intent.f32
+!models/intent.json
+!models/rules.json
+!app/
+!app/static/
+!app/static/*.html
+!app/static/openapi.json

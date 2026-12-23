@@ -1,0 +1,41 @@
+name: Gateway verification
+on:
+  push:
+    branches: [rust]
+  pull_request:
+    branches: [rust]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: rust:1-trixie
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends poppler-utils mupdf-tools tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
+          rustup component add clippy rustfmt
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --release --locked -- --include-ignored
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build and exercise the private inspection endpoint
+        run: |
+          docker build -t gateway-test .
+          export PROMPTGUARD_API_TOKEN="$(openssl rand -hex 32)"
+          export PROMPTGUARD_ADMIN_TOKEN="$(openssl rand -hex 32)"
+          docker run --name gateway --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=128m -v gateway-data:/var/lib/promptguard \
+            -e PROMPTGUARD_API_TOKEN -e PROMPTGUARD_ADMIN_TOKEN -p 127.0.0.1:8000:8000 -d gateway-test
+          trap 'docker logs gateway && docker rm -f gateway' EXIT
+          curl -fsS --retry 10 --retry-connrefused http://127.0.0.1:8000/ready
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8000/api/inspect)" = 401
+          curl -fsS -H "Authorization: Bearer $PROMPTGUARD_API_TOKEN" \
+            --json '{"prompt":"Email alex@example.org"}' http://127.0.0.1:8000/api/inspect | jq -e '.action == "REDACT"'

@@ -16,6 +16,7 @@ pub struct Filter {
 pub struct Audit {
     db: Mutex<Connection>,
     full: bool,
+    metadata_only: bool,
     journal: Option<Mutex<File>>,
 }
 impl Audit {
@@ -32,7 +33,23 @@ impl Audit {
         Ok(Self {
             db: Mutex::new(db),
             full: false,
+            metadata_only: false,
             journal: None,
+        })
+    }
+    pub fn metadata_only(mut self) -> Self {
+        self.full = false;
+        self.metadata_only = true;
+        self
+    }
+    pub fn ready(&self) -> bool {
+        self.db.lock().is_ok_and(|db| {
+            db.query_row("SELECT 1 FROM audit_logs LIMIT 1", [], |_| Ok(()))
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(()),
+                    e => Err(e),
+                })
+                .is_ok()
         })
     }
     pub fn configure(mut self, full: bool, path: Option<String>) -> std::io::Result<Self> {
@@ -71,7 +88,14 @@ impl Audit {
         } else {
             "[not recorded]"
         };
-        let preview = if self.full {
+        let (ip, user) = if self.metadata_only {
+            ("[not recorded]", "[not recorded]")
+        } else {
+            (ip, user)
+        };
+        let preview = if self.metadata_only {
+            "[not recorded]".into()
+        } else if self.full {
             r.safe.clone()
         } else {
             r.safe.chars().take(120).collect()

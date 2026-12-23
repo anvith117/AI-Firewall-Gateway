@@ -423,6 +423,15 @@
     }));
   }
 
+  function validRedaction(result, prompt, media) {
+    const text = result.redacted_prompt;
+    if (typeof text !== 'string' || (prompt && !text.trim())) return false;
+    if (text !== prompt) return true;
+    // Unchanged text is meaningful only when a file was sanitized instead.
+    return media.some(item => result.sanitized_attachments?.some(copy =>
+      copy.filename === item.filename && copy.content_base64 && copy.content_base64 !== item.content_base64));
+  }
+
   // ── Patched fetch ──
   window.fetch = async function (resource, init) {
     // Only intercept when enabled
@@ -512,7 +521,10 @@
     }
 
     if (action === 'REDACT') {
-      const redactedPrompt = result.redacted_prompt || promptText;
+      if (!validRedaction(result, promptText, inlineMedia)) {
+        return rejectRequest(['Missing or unchanged redaction. The request was held back.']);
+      }
+      const redactedPrompt = result.redacted_prompt;
       const mediaMatches = (result.pipeline?.stage_results || result.pipeline?.stages || [])
         .flatMap(stage => stage.matches || [])
         .filter(match => (match.source || '').startsWith('media:'));
@@ -539,6 +551,11 @@
             headers: headersForFormData(init?.headers),
           }
         : { ...(init || {}), body: newBody };
+      // Some endpoints extract several messages but can rewrite only one.
+      // Do not forward a payload that still contains other inspected text.
+      if (!formDataBody && promptText && endpoint.extractPrompt(newBody) !== redactedPrompt) {
+        return rejectRequest(['Could not verify the rewritten prompt.']);
+      }
       return _originalFetch.call(this, resource, newInit);
     }
 
@@ -596,10 +613,13 @@
       }));
 
       if (syncXhr.status === 200) {
-        inspectionSucceeded = true;
         const result = JSON.parse(syncXhr.responseText);
 
         if (result.action === 'REDACT') {
+          if (!validRedaction(result, promptText, inlineMedia)) {
+            this.abort();
+            return;
+          }
           const mediaMatches = (result.pipeline?.stage_results || result.pipeline?.stages || [])
             .flatMap(stage => stage.matches || [])
             .filter(match => (match.source || '').startsWith('media:'));
@@ -621,10 +641,14 @@
             this.abort();
             return;
           }
-          let newBody = endpoint.replacePrompt(body, result.redacted_prompt || promptText || '');
+          let newBody = endpoint.replacePrompt(body, result.redacted_prompt);
           newBody = replaceInlineMedia(newBody, inlineMedia, sanitizedByName);
+          if (promptText && endpoint.extractPrompt(newBody) !== result.redacted_prompt) {
+            this.abort();
+            return;
+          }
           console.log(`[PromptGuard:XHR] REDACT — rewriting ${endpoint.name} XHR body`);
-          showRedactNotification(promptText || '', result.redacted_prompt || promptText || '', result.reasons || []);
+          showRedactNotification(promptText || '', result.redacted_prompt, result.reasons || []);
           return _origXhrSend.call(this, newBody);
         }
 
@@ -657,9 +681,10 @@
           this.abort();
           return;
         }
+        inspectionSucceeded = result.action === 'ALLOW';
       }
-    } catch (err) {
-      console.warn('[PromptGuard:XHR] Gateway inspection failed:', err);
+    } catch {
+      console.warn('[PromptGuard:XHR] Gateway inspection failed');
     }
 
     if (!inspectionSucceeded) {
@@ -668,7 +693,7 @@
       return;
     }
 
-    // ALLOW or error — send original
+    // Only a parsed ALLOW can reach the original transport.
     return _origXhrSend.call(this, body);
   };
 

@@ -46,6 +46,46 @@ pub struct Target {
     max_tokens: u32,
 }
 impl Target {
+    pub fn validate_config() -> Result<(), &'static str> {
+        let name = env::var("LLM_PROVIDER").map_err(|_| "Forward mode requires LLM_PROVIDER")?;
+        let (_, _, default_url) = PROVIDERS
+            .iter()
+            .find(|(n, _, _)| *n == name)
+            .ok_or("Unsupported LLM_PROVIDER")?;
+        if name != "custom"
+            && env::var(format!("{}_API_KEY", name.to_ascii_uppercase()))
+                .unwrap_or_default()
+                .trim()
+                .is_empty()
+        {
+            return Err("Configured provider requires a key");
+        }
+        let mut url = default_url.to_string();
+        if name == "custom" {
+            url = env::var("CUSTOM_LLM_URL").unwrap_or(url);
+        }
+        if let Ok(u) = env::var("UPSTREAM_LLM_URL")
+            && !u.is_empty()
+        {
+            url = u;
+        }
+        let url = reqwest::Url::parse(&url).map_err(|_| "Invalid upstream URL")?;
+        let local = url
+            .host_str()
+            .is_some_and(|h| matches!(h, "127.0.0.1" | "[::1]"));
+        if !url.has_host()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.fragment().is_some()
+            || url.query().is_some()
+            || !(url.scheme() == "https" || local && url.scheme() == "http")
+        {
+            return Err(
+                "Use HTTPS or numeric loopback HTTP without credentials, query or fragment",
+            );
+        }
+        Ok(())
+    }
     pub fn resolve(chat: &Chat) -> Option<Self> {
         let default = env::var("LLM_PROVIDER").unwrap_or_else(|_| "openai".into());
         let provider = chat
@@ -256,7 +296,7 @@ impl Target {
             _ if self.key.is_empty() => req,
             _ => req.bearer_auth(&self.key),
         };
-        if let Ok(resp) = req.send().await {
+        if let Ok(mut resp) = req.send().await {
             let status = resp.status();
             if !status.is_success() {
                 return (
@@ -274,7 +314,25 @@ impl Target {
             {
                 return (status, Value::Null, Some(resp));
             }
-            if let Ok(value) = resp.json().await
+            // Bound decoded, non-streaming provider responses even without a
+            // Content-Length. Never attempt to interpret a truncated payload.
+            let mut bytes = Vec::new();
+            loop {
+                match resp.chunk().await {
+                    Ok(Some(chunk)) if bytes.len() + chunk.len() <= 8 << 20 => {
+                        bytes.extend_from_slice(&chunk)
+                    }
+                    Ok(None) => break,
+                    _ => {
+                        return (
+                            StatusCode::BAD_GATEWAY,
+                            json!({"error":"Invalid or oversized upstream response"}),
+                            None,
+                        );
+                    }
+                }
+            }
+            if let Ok(value) = serde_json::from_slice(&bytes)
                 && let Some(data) = self.normalize(value)
             {
                 return (status, data, None);
